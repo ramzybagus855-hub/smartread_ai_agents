@@ -1,120 +1,96 @@
-import { NextRequest, NextResponse } from "next/server";
-import {
-  IngestProgressEvent,
-  runIngestionPipeline,
-} from "@/lib/langflow-client";
-import {
-  SMARTREAD_DEFAULTS,
-  SMARTREAD_VALID_EXTENSIONS,
-} from "@/lib/langflow-config";
+﻿import { NextRequest } from "next/server";
+import { getGeminiClient, jsonError, saveSessionDoc } from "@/lib/server-smartread";
 
 export const dynamic = "force-dynamic";
+export const maxDuration = 60;
 
-function formatSseEvent(event: string, data: unknown): string {
-  return `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
+function makeSessionId() {
+  return `sess_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+}
+
+function countPagesFromText(text: string): number {
+  // Heuristic: PDF page breaks often appear as form feed; fallback to 1.
+  const ff = (text.match(/\f/g) || []).length;
+  return Math.max(1, ff ? ff + 1 : 1);
 }
 
 export async function POST(req: NextRequest) {
-  let formData: FormData;
   try {
-    formData = await req.formData();
-  } catch {
-    return NextResponse.json(
-      { error: "Request harus berupa multipart/form-data." },
-      { status: 400 }
-    );
+    const form = await req.formData().catch(() => null);
+    if (!form) return jsonError("Request harus berupa multipart/form-data.", 400);
+
+    const fileEntry = form.get("file");
+    if (!(fileEntry instanceof File)) {
+      return jsonError("File PDF wajib dikirim pada field 'file'.", 400);
+    }
+
+    const name = fileEntry.name || "document.pdf";
+    const lower = name.toLowerCase();
+    const isPdf = fileEntry.type === "application/pdf" || lower.endsWith(".pdf");
+    if (!isPdf) return jsonError("Hanya file PDF yang diizinkan.", 400);
+
+    const maxBytes = 10 * 1024 * 1024;
+    if (fileEntry.size > maxBytes) return jsonError("Ukuran PDF melebihi batas 10 MB.", 400);
+
+    const sessionIdRaw = form.get("session_id");
+    const session_id =
+      typeof sessionIdRaw === "string" && sessionIdRaw.trim() ? sessionIdRaw.trim() : makeSessionId();
+
+    const bytes = await fileEntry.arrayBuffer();
+    const base64 = Buffer.from(bytes).toString("base64");
+
+    const ai = getGeminiClient();
+    const model = process.env.GEMINI_MODEL || "gemini-2.0-flash";
+
+    const prompt = [
+      "Ekstrak isi dokumen PDF ini menjadi teks polos yang rapi untuk keperluan tanya-jawab.",
+      "Kembalikan hanya teks hasil ekstraksi (tanpa markdown/code fence).",
+      "Jika ada halaman, pertahankan pemisah alami; jangan menambah komentar.",
+    ].join(" ");
+
+    const result = await ai.models.generateContent({
+      model,
+      contents: [
+        {
+          role: "user",
+          parts: [
+            { text: prompt },
+            {
+              inlineData: {
+                mimeType: "application/pdf",
+                data: base64,
+              },
+            },
+          ],
+        },
+      ],
+    });
+
+    const text = (result.text || "").trim();
+    if (!text) {
+      return jsonError("Gagal mengekstrak teks dari PDF (hasil kosong).", 500);
+    }
+
+    // Simpan di memori serverless instance (best-effort). Cukup untuk demo/alur UI.
+    const page_count = countPagesFromText(text);
+    saveSessionDoc({
+      session_id,
+      filename: name,
+      page_count,
+      text,
+      created_at: Date.now(),
+    });
+
+    return Response.json({
+      session_id,
+      filename: name,
+      page_count,
+      chunk_count: 1,
+      message: "Dokumen berhasil diproses.",
+    });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : "Terjadi kesalahan saat ingest dokumen.";
+    const status = /GEMINI_API_KEY/.test(message) ? 500 : 500;
+    return jsonError(message, status);
   }
-
-  const fileEntry = formData.get("file");
-  if (!(fileEntry instanceof File)) {
-    return NextResponse.json(
-      { error: "File dokumen wajib dipilih." },
-      { status: 400 }
-    );
-  }
-
-  const ext = fileEntry.name.split(".").pop()?.toLowerCase() ?? "";
-  if (
-    !ext ||
-    !(SMARTREAD_VALID_EXTENSIONS as readonly string[]).includes(ext)
-  ) {
-    return NextResponse.json(
-      {
-        error: `Ekstensi file '.${ext || "?"}' tidak didukung oleh komponen Read File SmartRead.`,
-      },
-      { status: 400 }
-    );
-  }
-
-  const rawChunkSize = Number(formData.get("chunkSize"));
-  const rawChunkOverlap = Number(formData.get("chunkOverlap"));
-  const chunkSize =
-    Number.isFinite(rawChunkSize) && rawChunkSize >= 100
-      ? rawChunkSize
-      : SMARTREAD_DEFAULTS.chunkSize;
-  const chunkOverlap =
-    Number.isFinite(rawChunkOverlap) && rawChunkOverlap >= 0
-      ? Math.min(rawChunkOverlap, chunkSize - 1)
-      : SMARTREAD_DEFAULTS.chunkOverlap;
-  const advancedMode = formData.get("advancedMode") === "true";
-  const collectionName =
-    (typeof formData.get("collectionName") === "string"
-      ? (formData.get("collectionName") as string).trim()
-      : "") || SMARTREAD_DEFAULTS.astraCollection;
-
-  const encoder = new TextEncoder();
-  let closed = false;
-  const stream = new ReadableStream({
-    async start(controller) {
-      const send = (payload: IngestProgressEvent) => {
-        if (closed) return;
-        try {
-          controller.enqueue(
-            encoder.encode(formatSseEvent("progress", payload))
-          );
-        } catch {
-          closed = true;
-        }
-      };
-
-      try {
-        const result = await runIngestionPipeline(
-          fileEntry,
-          { chunkSize, chunkOverlap, advancedMode, collectionName },
-          send
-        );
-        send({
-          stage: "done",
-          label: `Dokumen "${fileEntry.name}" berhasil disimpan ke Astra DB (${collectionName})`,
-          detail: result.filePath,
-        });
-      } catch (err) {
-        const message =
-          err instanceof Error
-            ? err.message
-            : "Terjadi kesalahan saat ingesti dokumen.";
-        send({
-          stage: "error",
-          label: "Ingesti gagal",
-          detail: message,
-        });
-      } finally {
-        if (!closed) {
-          closed = true;
-          controller.close();
-        }
-      }
-    },
-    cancel() {
-      closed = true;
-    },
-  });
-
-  return new Response(stream, {
-    headers: {
-      "Content-Type": "text/event-stream; charset=utf-8",
-      "Cache-Control": "no-cache, no-transform",
-      Connection: "keep-alive",
-    },
-  });
 }

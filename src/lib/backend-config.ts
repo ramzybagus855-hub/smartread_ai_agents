@@ -27,13 +27,10 @@ export const SMARTREAD_DEFAULTS = {
 };
 
 export function getApiBaseUrl(): string {
-  const raw =
-    (typeof process !== "undefined" && process.env.NEXT_PUBLIC_API_URL) ||
-    "http://localhost:8000";
-  return raw.replace(/\/+$/, "");
+  // Serverless/Vercel: selalu gunakan relative path.
+  return "";
 }
 
 export function getApiBaseUrlClient(): string {
-  const raw = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
-  return raw.replace(/\/+$/, "");
+  return "";
 }

@@ -44,13 +44,9 @@ export interface ChatFinalEvent {
   filename?: string;
 }
 
-function normalizeBaseUrl(baseUrl?: string): string {
-  const raw = (baseUrl || process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000").trim();
-  return raw.replace(/\/+$/, "");
-}
-
 export function getApiBaseUrl(): string {
-  return normalizeBaseUrl();
+  // Serverless/Vercel: selalu gunakan relative path.
+  return "";
 }
 
 function asRecord(value: unknown): Record<string, unknown> {
@@ -82,7 +78,7 @@ function asSources(value: unknown): CitationSource[] | undefined {
 
 export async function checkBackendHealth(baseUrl?: string): Promise<BackendHealthStatus> {
   // Selalu cek health endpoint internal Next.js (relative path) agar status
-  // tetap "Online" di Vercel tanpa bergantung pada NEXT_PUBLIC_API_URL.
+  // tetap "Online" di Vercel tanpa bergantung pada backend eksternal.
   void baseUrl;
   const apiBase = "/api";
   try {
@@ -116,15 +112,19 @@ export async function ingestDocument(params: {
   sessionId?: string;
   baseUrl?: string;
 }): Promise<IngestResult> {
-  const apiBase = normalizeBaseUrl(params.baseUrl);
+  void params.baseUrl;
   const form = new FormData();
   form.append("file", params.file);
   if (params.sessionId) form.append("session_id", params.sessionId);
 
-  const res = await fetch(`${apiBase}/api/ingest`, { method: "POST", body: form });
+  const res = await fetch("/api/ingest", { method: "POST", body: form });
   const data = asRecord(await res.json().catch(() => ({})));
   if (!res.ok) {
-    throw new Error((typeof data.detail === "string" && data.detail) || `Gagal ingest (${res.status})`);
+    const msg =
+      (typeof data.error === "string" && data.error) ||
+      (typeof data.detail === "string" && data.detail) ||
+      `Gagal ingest (${res.status})`;
+    throw new Error(msg);
   }
   return {
     session_id: String(data.session_id || ""),
@@ -187,8 +187,8 @@ export async function streamChat(params: {
   onFinal?: (payload: ChatFinalEvent) => void;
   onError?: (message: string) => void;
 }): Promise<void> {
-  const apiBase = normalizeBaseUrl(params.baseUrl);
-  const res = await fetch(`${apiBase}/api/chat`, {
+  void params.baseUrl;
+  const res = await fetch("/api/chat", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
