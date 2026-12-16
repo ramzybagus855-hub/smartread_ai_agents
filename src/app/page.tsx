@@ -32,20 +32,20 @@ export default function HomePage() {
         apiBaseUrl={apiBaseUrl}
       />
       <main className="flex-1">
-        <div className="mx-auto max-w-6xl px-4 pb-8 pt-6 sm:px-6 sm:pb-10 sm:pt-8 lg:px-8">
+        <div className="mx-auto max-w-6xl px-4 pb-10 pt-7 sm:px-6 sm:pb-12 sm:pt-10 lg:px-8">
           <motion.div
-            initial={{ opacity: 0, y: 8 }}
+            initial={{ opacity: 0, y: 10 }}
             animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.3, ease: "easeOut" }}
-            className="mb-5 sm:mb-6"
+            transition={{ type: "spring", stiffness: 320, damping: 28, mass: 0.8 }}
+            className="mb-7 sm:mb-8"
           >
-            <p className="text-[11px] font-medium tracking-[0.16em] text-[#BFECE5]/90 uppercase">
+            <p className="text-[11px] font-medium tracking-[0.18em] text-[#BFECE5]/85 uppercase tabular-meta">
               Workspace Dokumen
             </p>
-            <h2 className="mt-2 text-[1.65rem] font-semibold tracking-tight text-[#E5FFF5] sm:text-3xl">
+            <h2 className="mt-3 max-w-[18ch] text-[1.9rem] font-semibold leading-[1.08] tracking-[-0.025em] text-[#E5FFF5] sm:text-[2.5rem]">
               Baca, tanya, dan sitasi dalam satu tempat
             </h2>
-            <p className="mt-2 max-w-2xl text-sm leading-relaxed text-[#DDF7F2]/78 font-normal">
+            <p className="mt-3 max-w-[62ch] text-[15px] leading-[1.75] text-[#DDF7F2]/74 font-normal">
               Unggah PDF, pilih gaya sitasi, lalu dapatkan jawaban bersumber yang mudah dicek.
             </p>
           </motion.div>
