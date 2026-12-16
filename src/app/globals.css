@@ -1,24 +1,22 @@
-@import "tailwindcss";
+﻿@import "tailwindcss";
 
 :root {
-  --sr-midnight: #00002a;
-  --sr-navy-deep: #0b1b3a;
-  --sr-navy: #1a3f75;
-  --sr-steel: #466b8b;
-  --sr-sky: #8cb0cc;
-  --sr-ice: #d4e2ee;
-  --sr-frost: #eef5fa;
+  --sr-navy: #071a3d;
+  --sr-ocean: #174ea6;
+  --sr-teal: #16a6b6;
+  --sr-mint: #73d9c2;
+  --sr-text: #e5fff5;
+  --sr-border: rgba(229, 255, 245, 0.28);
+  --sr-surface: rgba(7, 26, 61, 0.78);
 }
 
 @theme inline {
-  --color-sr-midnight: var(--sr-midnight);
-  --color-sr-navy-deep: var(--sr-navy-deep);
   --color-sr-navy: var(--sr-navy);
-  --color-sr-steel: var(--sr-steel);
-  --color-sr-sky: var(--sr-sky);
-  --color-sr-ice: var(--sr-ice);
-  --color-sr-frost: var(--sr-frost);
-  --font-sans: var(--font-plus-jakarta), ui-sans-serif, system-ui, sans-serif;
+  --color-sr-ocean: var(--sr-ocean);
+  --color-sr-teal: var(--sr-teal);
+  --color-sr-mint: var(--sr-mint);
+  --color-sr-text: var(--sr-text);
+  --font-sans: "Helvetica Neue", Helvetica, Inter, Arial, sans-serif;
   --font-mono: var(--font-jetbrains-mono), ui-monospace, monospace;
 }
 
@@ -27,31 +25,68 @@ html {
 }
 
 body {
-  background-color: var(--sr-midnight);
-  background-image:
-    radial-gradient(circle at 18% 12%, rgba(26, 63, 117, 0.48) 0%, transparent 45%),
-    radial-gradient(circle at 82% 22%, rgba(70, 107, 139, 0.28) 0%, transparent 42%),
-    radial-gradient(circle at 50% 80%, rgba(26, 63, 117, 0.25) 0%, transparent 55%);
-  color: var(--sr-ice);
-  font-family: var(--font-sans);
+  color: var(--sr-text);
+  font-family: "Helvetica Neue", Helvetica, Inter, Arial, sans-serif;
   min-height: 100vh;
+  background-color: #071a3d;
+  background-image:
+    radial-gradient(900px 520px at 85% 88%, rgba(115, 217, 194, 0.32) 0%, rgba(115, 217, 194, 0.10) 28%, transparent 62%),
+    radial-gradient(700px 420px at 20% 15%, rgba(22, 166, 182, 0.18) 0%, transparent 65%),
+    linear-gradient(135deg, #071a3d 0%, #174ea6 45%, #16a6b6 78%, #73d9c2 100%);
+  background-attachment: fixed;
 }
 
-/* Custom scrollbar matching palette */
-::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
+::selection {
+  background: rgba(115, 217, 194, 0.28);
+  color: #e5fff5;
 }
 
-::-webkit-scrollbar-track {
-  background: rgba(0, 0, 42, 0.7);
+/* Subtle texture only (no moving background) */
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  background-image:
+    linear-gradient(rgba(229,255,245,0.015) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(229,255,245,0.015) 1px, transparent 1px);
+  background-size: 56px 56px;
+  mask-image: linear-gradient(to bottom, rgba(0,0,0,0.25), rgba(0,0,0,0.08));
+  z-index: -1;
 }
 
+::-webkit-scrollbar { width: 9px; height: 9px; }
+::-webkit-scrollbar-track { background: rgba(7, 26, 61, 0.35); }
 ::-webkit-scrollbar-thumb {
-  background: rgba(70, 107, 139, 0.6);
+  background: rgba(115, 217, 194, 0.35);
   border-radius: 9999px;
+  border: 2px solid rgba(7, 26, 61, 0.3);
+}
+::-webkit-scrollbar-thumb:hover { background: rgba(115, 217, 194, 0.6); }
+
+.glass-panel {
+  background: rgba(7, 26, 61, 0.52);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid rgba(229, 255, 245, 0.25);
+  box-shadow: 0 14px 40px rgba(3, 10, 28, 0.28), inset 0 1px 0 rgba(229, 255, 245, 0.12);
 }
 
-::-webkit-scrollbar-thumb:hover {
-  background: rgba(140, 176, 204, 0.8);
+.glass-soft {
+  background: rgba(7, 26, 61, 0.36);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border: 1px solid rgba(229, 255, 245, 0.22);
+}
+
+.pill-outline {
+  border: 1px solid rgba(229, 255, 245, 0.3);
+  background: rgba(229, 255, 245, 0.06);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+}
+
+.focus-ring:focus-visible {
+  outline: 2px solid rgba(115, 217, 194, 0.7);
+  outline-offset: 2px;
 }

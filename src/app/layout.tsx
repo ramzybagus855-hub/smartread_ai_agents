@@ -1,12 +1,6 @@
-import type { Metadata } from "next";
-import { JetBrains_Mono, Plus_Jakarta_Sans } from "next/font/google";
+﻿import type { Metadata } from "next";
+import { JetBrains_Mono } from "next/font/google";
 import "./globals.css";
-
-const plusJakarta = Plus_Jakarta_Sans({
-  subsets: ["latin"],
-  variable: "--font-plus-jakarta",
-  display: "swap",
-});
 
 const jetbrainsMono = JetBrains_Mono({
   subsets: ["latin"],
@@ -15,9 +9,9 @@ const jetbrainsMono = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "SmartRead — Asisten Baca Pintar AI Agent",
+  title: "SmartRead — Citation & Synthesis Tool",
   description:
-    "Website landing page & workspace AI Agent RAG berbasis Langflow, Gemini, dan Astra DB untuk memahami dokumen secara cepat, akurat, dan terstruktur.",
+    "SmartRead membantu memahami dokumen dengan narasi bersitasi. Satu wadah terpadu untuk upload, tanya, dan sintesis kutipan bergaya /human atau /natural.",
 };
 
 export default function RootLayout({
@@ -26,11 +20,8 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html
-      lang="id"
-      className={`${plusJakarta.variable} ${jetbrainsMono.variable}`}
-    >
-      <body className="antialiased selection:bg-[#8CB0CC]/30 selection:text-[#EEF5FA]">
+    <html lang="id" className={jetbrainsMono.variable}>
+      <body className="antialiased selection:bg-[#73D9C2]/30 selection:text-[#E5FFF5]">
         {children}
       </body>
     </html>

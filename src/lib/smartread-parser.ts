@@ -1,4 +1,4 @@
-import { SMARTREAD_NOT_FOUND_MARKER } from "./langflow-config";
+﻿import { SMARTREAD_NOT_FOUND_MARKER } from "./backend-config";
 
 export interface GlossaryItem {
   term: string;
@@ -49,7 +49,7 @@ export function parseGlossaryLines(block: string): GlossaryItem[] {
 
     // Matches: **[Term]**: definition  OR  **Term**: definition  OR  **Term:** definition
     const boldColonMatch = line.match(
-      /^\*\*\[?([^\]*]+?)\]?(?::)?\*\*\s*:?\s*(?:[-—–]\s*)?(.+)$/
+      /^\*\*\[?([^\]*]+?)\]?(?::)?\*\*\s*:?\s*(?:[-–—]\s*)?(.+)$/
     );
     if (boldColonMatch) {
       const term = boldColonMatch[1].replace(/:$/, "").trim();
@@ -85,7 +85,6 @@ function parseBulletPoints(block: string): string[] {
     if (/^(?:[-*•]+|\d+[.)])\s+/.test(trimmed)) {
       points.push(cleanBulletPrefix(trimmed));
     } else if (points.length > 0) {
-      // Continuation line of the previous bullet point
       points[points.length - 1] = `${points[points.length - 1]} ${trimmed}`;
     } else {
       points.push(trimmed);

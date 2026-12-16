@@ -1,47 +1,17 @@
-"use client";
+﻿"use client";
 
 import React from "react";
-import { BookOpenCheck, KeyRound } from "lucide-react";
-import { SMARTREAD_DEFAULTS } from "@/lib/langflow-config";
 
-export function Footer() {
+export function Footer({ apiBaseUrl }: { apiBaseUrl: string }) {
   return (
-    <footer className="bg-[#00002A] py-12 text-xs text-[#D4E2EE]/75">
-      <div className="mx-auto flex max-w-7xl flex-col justify-between gap-8 px-4 sm:px-6 lg:flex-row lg:items-center lg:px-8">
-        <div>
-          <div className="flex items-center gap-2.5">
-            <BookOpenCheck className="h-5 w-5 text-[#8CB0CC]" />
-            <span className="text-sm font-bold text-[#EEF5FA]">
-              SmartRead — {SMARTREAD_DEFAULTS.personaName}
-            </span>
-          </div>
-          <p className="mt-2 max-w-md leading-relaxed">
-            {SMARTREAD_DEFAULTS.tagline} Base rancangan website landing page dari
-            Langflow{" "}
-            <code className="font-mono text-[#8CB0CC]">
-              {SMARTREAD_DEFAULTS.flowName}
-            </code>{" "}
-            (v{SMARTREAD_DEFAULTS.langflowVersion}).
-          </p>
-        </div>
-
-        <div className="rounded-2xl border border-[#466B8B]/40 bg-[#0B1B3A]/90 p-4">
-          <div className="flex items-center gap-2 font-semibold text-[#EEF5FA]">
-            <KeyRound className="h-3.5 w-3.5 text-[#8CB0CC]" />
-            <span>Global Variables Wajib di Langflow</span>
-          </div>
-          <div className="mt-2 flex flex-wrap gap-2 font-mono text-[11px]">
-            <span className="rounded-md bg-[#1A3F75]/70 px-2 py-0.5 text-[#D4E2EE]">
-              GOOGLE_API_KEY
-            </span>
-            <span className="rounded-md bg-[#1A3F75]/70 px-2 py-0.5 text-[#D4E2EE]">
-              ASTRA_DB_API_ENDPOINT
-            </span>
-            <span className="rounded-md bg-[#1A3F75]/70 px-2 py-0.5 text-[#D4E2EE]">
-              ASTRA_DB_APPLICATION_TOKEN
-            </span>
-          </div>
-        </div>
+    <footer className="border-t border-[#E5FFF5]/10 py-5">
+      <div className="mx-auto flex max-w-6xl flex-col gap-2 px-4 text-[11px] text-[#DDF7F2]/62 sm:flex-row sm:items-center sm:justify-between sm:px-6 lg:px-8">
+        <p className="font-normal">
+          <span className="font-medium text-[#DDF7F2]/82">SmartRead</span> — Citation & Synthesis Workspace
+        </p>
+        <p className="font-normal break-all">
+          API: <span className="font-mono text-[#BFF7EA]/75">{apiBaseUrl}</span>
+        </p>
       </div>
     </footer>
   );

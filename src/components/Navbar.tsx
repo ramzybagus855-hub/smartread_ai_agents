@@ -1,105 +1,67 @@
-"use client";
+﻿"use client";
 
 import React from "react";
-import { BookOpenCheck, Radio, Sparkles } from "lucide-react";
-import type { FlowHealthStatus } from "@/lib/langflow-client";
+import { BookOpenCheck, Radio, RefreshCw } from "lucide-react";
+import { motion } from "framer-motion";
+import type { BackendHealthStatus } from "@/lib/backend-client";
 
 interface NavbarProps {
-  health: FlowHealthStatus | null;
+  health: BackendHealthStatus | null;
   checkingHealth: boolean;
   onRefreshHealth: () => void;
+  apiBaseUrl: string;
 }
 
-export function Navbar({
-  health,
-  checkingHealth,
-  onRefreshHealth,
-}: NavbarProps) {
+export function Navbar({ health, checkingHealth, onRefreshHealth }: NavbarProps) {
   const isConnected = Boolean(health?.connected);
 
   return (
-    <header className="sticky top-0 z-50 border-b border-[#466B8B]/30 bg-[#00002A]/85 backdrop-blur-xl">
-      <div className="mx-auto flex max-w-7xl items-center justify-between px-4 py-3.5 sm:px-6 lg:px-8">
-        <a
-          href="#beranda"
-          className="group flex items-center gap-3 focus:outline-none"
-        >
-          <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-[#8CB0CC]/40 bg-gradient-to-br from-[#1A3F75] to-[#0B1B3A] shadow-lg shadow-[#00002A]/60 transition group-hover:border-[#8CB0CC]">
-            <BookOpenCheck className="h-5 w-5 text-[#D4E2EE]" />
+    <header className="sticky top-0 z-50 border-b border-[#E5FFF5]/10 bg-[#071A3D]/25 backdrop-blur-xl">
+      <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 py-3 sm:px-6 lg:px-8">
+        <div className="min-w-0 flex items-center gap-3">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl border border-[#E5FFF5]/25 bg-[#E5FFF5]/[0.06] backdrop-blur-md">
+            <BookOpenCheck className="h-5 w-5 text-[#E5FFF5]" />
           </div>
-          <div>
-            <span className="block text-base font-bold tracking-tight text-[#EEF5FA]">
-              SmartRead
-            </span>
-            <span className="block text-[11px] font-medium text-[#8CB0CC]">
-              Asisten Baca Pintar
-            </span>
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+              <h1 className="text-base font-semibold tracking-tight text-[#E5FFF5] sm:text-lg">SmartRead</h1>
+              <span className="hidden text-[#E5FFF5]/35 sm:inline">•</span>
+              <p className="truncate text-[11px] font-normal text-[#DDF7F2]/78 sm:text-xs">
+                Baca dokumen, sintesis jawaban, cek sitasi
+              </p>
+            </div>
           </div>
-        </a>
+        </div>
 
-        <nav className="hidden items-center gap-7 text-sm font-medium text-[#D4E2EE]/80 md:flex">
-          <a
-            href="#beranda"
-            className="transition hover:text-[#EEF5FA]"
+        <div className="flex items-center gap-2">
+          <div
+            className="pill-outline inline-flex items-center gap-2 rounded-full px-3 py-1.5 text-[11px] font-medium text-[#E5FFF5]"
+            title={isConnected ? "Backend terhubung" : health?.error || "Backend belum terhubung"}
+            aria-live="polite"
           >
-            Beranda
-          </a>
-          <a
-            href="#playground"
-            className="transition hover:text-[#EEF5FA]"
-          >
-            Workspace AI
-          </a>
-          <a
-            href="#cara-kerja"
-            className="transition hover:text-[#EEF5FA]"
-          >
-            Arsitektur RAG
-          </a>
-          <a
-            href="#fitur"
-            className="transition hover:text-[#EEF5FA]"
-          >
-            Keunggulan
-          </a>
-        </nav>
+            <span className="relative flex h-2 w-2">
+              {isConnected && !checkingHealth ? (
+                <span className="absolute inline-flex h-full w-full rounded-full bg-[#73D9C2]/50" />
+              ) : null}
+              <Radio
+                className={`relative h-2 w-2 ${
+                  checkingHealth ? "text-[#73D9C2]" : isConnected ? "text-[#73D9C2]" : "text-amber-200"
+                }`}
+              />
+            </span>
+            <span>{checkingHealth ? "Mengecek..." : isConnected ? "Online" : "Offline"}</span>
+          </div>
 
-        <div className="flex items-center gap-3">
-          <button
+          <motion.button
             type="button"
+            whileTap={{ scale: 0.98 }}
             onClick={onRefreshHealth}
-            title={
-              isConnected
-                ? `Terhubung ke ${health?.flowName} (${health?.flowId})`
-                : health?.error || "Klik untuk memeriksa ulang koneksi Langflow"
-            }
-            className="flex items-center gap-2 rounded-full border border-[#466B8B]/60 bg-[#0B1B3A]/90 px-3 py-1.5 text-xs font-medium text-[#D4E2EE] transition hover:border-[#8CB0CC]"
+            className="pill-outline focus-ring inline-flex items-center gap-2 rounded-full px-3 py-1.5 text-[11px] font-medium text-[#E5FFF5] hover:bg-[#E5FFF5]/[0.1]"
+            aria-label="Periksa ulang koneksi backend"
           >
-            <Radio
-              className={`h-3.5 w-3.5 ${
-                checkingHealth
-                  ? "animate-pulse text-[#8CB0CC]"
-                  : isConnected
-                    ? "text-emerald-400"
-                    : "text-amber-300"
-              }`}
-            />
-            <span className="hidden sm:inline">
-              {checkingHealth
-                ? "Memeriksa..."
-                : isConnected
-                  ? "Langflow Aktif"
-                  : "Mode Offline"}
-            </span>
-          </button>
-
-          <a
-            href="#playground"
-            className="inline-flex items-center gap-2 rounded-full bg-gradient-to-r from-[#466B8B] to-[#8CB0CC] px-4 py-2 text-xs font-semibold text-[#00002A] shadow-md shadow-[#00002A]/40 transition hover:brightness-110 sm:text-sm"
-          >
-            <Sparkles className="h-3.5 w-3.5" />
-            <span>Mulai Baca</span>
-          </a>
+            <RefreshCw className={`h-3.5 w-3.5 ${checkingHealth ? "animate-spin" : ""}`} />
+            <span className="hidden sm:inline">Refresh</span>
+          </motion.button>
         </div>
       </div>
     </header>

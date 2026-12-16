@@ -1,823 +1,502 @@
-"use client";
+﻿"use client";
 
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { AnimatePresence, motion } from "framer-motion";
 import {
   AlertCircle,
+  ArrowUp,
   CheckCircle2,
-  ChevronDown,
-  ChevronUp,
-  Database,
   FileText,
+  FileUp,
   Loader2,
-  Play,
-  RotateCcw,
-  Send,
-  Settings2,
-  Sparkles,
-  UploadCloud,
 } from "lucide-react";
-import type {
-  FlowHealthStatus,
-  IngestProgressEvent,
-} from "@/lib/langflow-client";
 import {
-  SMARTREAD_DEFAULTS,
-  SMARTREAD_VALID_EXTENSIONS,
-} from "@/lib/langflow-config";
+  checkBackendHealth,
+  getApiBaseUrl,
+  ingestDocument,
+  streamChat,
+  type BackendHealthStatus,
+  type CitationSource,
+  type CitationStyle,
+} from "@/lib/backend-client";
 import { StructuredResponseCard } from "./StructuredResponseCard";
 
 interface ChatMessage {
   id: string;
   role: "user" | "assistant";
   text: string;
-  statusNote?: string;
   isStreaming?: boolean;
-  isDemo?: boolean;
+  citationStyle?: CitationStyle;
+  sources?: CitationSource[];
+  error?: string;
 }
 
-interface SmartReadPlaygroundProps {
-  health: FlowHealthStatus | null;
+interface Props {
+  health: BackendHealthStatus | null;
+  apiBaseUrl: string;
 }
 
-const DEMO_SAMPLE_RESPONSE = `### 1. Inti Utama
-Modul ini menjelaskan bagaimana **tata kelola demokrasi modern** beradaptasi terhadap transformasi digital dan partisipasi warga berbasis data. Keberhasilan kebijakan publik modern bergantung pada keseimbangan antara transparansi lembaga, literasi digital warga, dan mekanisme akuntabilitas yang terukur.
-
-### 2. Poin Kunci
-- Partisipasi publik melalui kanal konsultasi digital meningkatkan keterlibatan warga hingga **38%** dalam perumusan kebijakan daerah.
-- Kerangka tata kelola modern bertumpu pada **3 pilar utama**: keterbukaan informasi publik, audit independen berkala, dan umpan balik warga secara real-time.
-- Risiko utama di era digital meliputi polarisasi opini akibat algoritma media sosial serta ketimpangan akses informasi antarwilayah.
-- Pengambilan keputusan berbasis bukti (*evidence-based policy*) terbukti menurunkan deviasi anggaran program hingga **22%**.
-
-### 3. Penjelasan Singkat Istilah
-- **Evidence-Based Policy**: Cara pemerintah membuat aturan berdasarkan data dan hasil riset nyata, bukan sekadar perkiraan.
-- **Akuntabilitas Publik**: Kewajiban lembaga negara untuk menjelaskan dan mempertanggungjawabkan keputusan serta penggunaan anggaran kepada masyarakat.
-- **Polarisasi Algoritmik**: Kondisi ketika sistem rekomendasi media sosial membuat kelompok masyarakat makin terbelah karena hanya melihat sudut pandang yang sama.`;
-
-const QUICK_PROMPTS = [
-  "Rangkum inti dokumen secara sistematis.",
-  "Sebutkan poin-poin kunci beserta angka penting dalam dokumen.",
-  "Jelaskan istilah teknis utama yang dibahas pada dokumen.",
+const STYLE_OPTIONS: Array<{ value: CitationStyle; label: string; prefix: string }> = [
+  { value: "default", label: "Default", prefix: "" },
+  { value: "human", label: "/human", prefix: "/human " },
+  { value: "natural", label: "/natural", prefix: "/natural " },
 ];
 
-const INGEST_STAGES: Array<{
-  key: IngestProgressEvent["stage"];
-  label: string;
-}> = [
-  { key: "upload", label: "Upload ke Langflow" },
-  { key: "read", label: "Read File (File-ZRMQe)" },
-  { key: "split", label: "Split Text (1000 / 200)" },
-  { key: "ingest", label: "Simpan ke Astra DB" },
-];
+const MAX_QUESTION_CHARS = 2000;
+const MAX_PDF_BYTES = 10 * 1024 * 1024;
 
-function createSessionId(): string {
-  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
-    return `smartread-${crypto.randomUUID().slice(0, 8)}`;
-  }
-  return `smartread-${Date.now().toString(36)}`;
+function uid(prefix: string) {
+  return `${prefix}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
-export function SmartReadPlayground({ health }: SmartReadPlaygroundProps) {
-  // Upload & Ingestion state
+function detectPrefixStyle(text: string): CitationStyle | null {
+  const t = text.trimStart().toLowerCase();
+  if (t.startsWith("/human")) return "human";
+  if (t.startsWith("/natural")) return "natural";
+  return null;
+}
+
+function sanitizeDisplayName(name: string): string {
+  return name.replace(/[^\w.\- ()\[\]]+/g, "_").slice(0, 80) || "document.pdf";
+}
+
+export function SmartReadPlayground({ health, apiBaseUrl }: Props) {
+  const [localHealth, setLocalHealth] = useState<BackendHealthStatus | null>(health);
+  const [checking, setChecking] = useState(false);
+
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
-  const [showAdvancedIngest, setShowAdvancedIngest] = useState(false);
-  const [collectionName, setCollectionName] = useState<string>(
-    SMARTREAD_DEFAULTS.astraCollection
-  );
-  const [chunkSize, setChunkSize] = useState<number>(
-    SMARTREAD_DEFAULTS.chunkSize
-  );
-  const [chunkOverlap, setChunkOverlap] = useState<number>(
-    SMARTREAD_DEFAULTS.chunkOverlap
-  );
-  const [advancedMode, setAdvancedMode] = useState(false);
+  const [sessionId, setSessionId] = useState("");
+  const [uploadedName, setUploadedName] = useState("");
+  const [pageCount, setPageCount] = useState<number | null>(null);
   const [ingesting, setIngesting] = useState(false);
-  const [ingestStage, setIngestStage] = useState<
-    IngestProgressEvent["stage"] | null
-  >(null);
-  const [ingestMessage, setIngestMessage] = useState<string>("");
-  const [ingestError, setIngestError] = useState<string>("");
-  const [ingestedFiles, setIngestedFiles] = useState<string[]>([]);
+  const [ingestError, setIngestError] = useState("");
+  const [ingestOk, setIngestOk] = useState("");
 
-  // Chat state
-  const [sessionId, setSessionId] = useState<string>("smartread-sesi-awal");
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [citationStyle, setCitationStyle] = useState<CitationStyle>("default");
   const [input, setInput] = useState("");
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [sending, setSending] = useState(false);
-  const [activeStatus, setActiveStatus] = useState<string>("");
+  const [statusText, setStatusText] = useState("");
 
-  const chatEndRef = useRef<HTMLDivElement | null>(null);
+  const resultEndRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
+  useEffect(() => { setLocalHealth(health); }, [health]);
   useEffect(() => {
-    setSessionId(createSessionId());
-  }, []);
+    if (messages.length > 0 || statusText) {
+      resultEndRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    }
+  }, [messages, statusText]);
 
-  useEffect(() => {
-    chatEndRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
-  }, [messages, activeStatus]);
+  const activeStyle = useMemo(() => detectPrefixStyle(input) ?? citationStyle, [input, citationStyle]);
+  const canChat = Boolean(sessionId) && !sending && input.trim().length > 0;
 
-  const handleFileChange = (file: File | null) => {
-    if (!file) return;
-    setSelectedFile(file);
-    setIngestError("");
-    setIngestMessage("");
-    setIngestStage(null);
+  const refreshHealth = async () => {
+    setChecking(true);
+    setLocalHealth(await checkBackendHealth(apiBaseUrl || getApiBaseUrl()));
+    setChecking(false);
   };
 
-  const handleDrop = (e: React.DragEvent<HTMLDivElement>) => {
-    e.preventDefault();
-    const dropped = e.dataTransfer.files?.[0] ?? null;
-    handleFileChange(dropped);
+  const onPickFile = (file: File | null) => {
+    setIngestError("");
+    setIngestOk("");
+    if (!file) {
+      setSelectedFile(null);
+      return;
+    }
+    const isPdfMime = file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf");
+    if (!isPdfMime) {
+      setSelectedFile(null);
+      setIngestError("Hanya file PDF yang diizinkan.");
+      return;
+    }
+    if (file.size > MAX_PDF_BYTES) {
+      setSelectedFile(null);
+      setIngestError("Ukuran PDF melebihi batas 10 MB.");
+      return;
+    }
+    setSelectedFile(file);
   };
 
   const handleIngest = async () => {
     if (!selectedFile || ingesting) return;
     setIngesting(true);
     setIngestError("");
-    setIngestStage("upload");
-    setIngestMessage(`Memulai ingesti ${selectedFile.name}...`);
-
+    setIngestOk("");
+    setStatusText("Memvalidasi & membaca teks PDF...");
     try {
-      const formData = new FormData();
-      formData.append("file", selectedFile);
-      formData.append("collectionName", collectionName);
-      formData.append("chunkSize", String(chunkSize));
-      formData.append("chunkOverlap", String(chunkOverlap));
-      formData.append("advancedMode", String(advancedMode));
-
-      const res = await fetch("/api/ingest", {
-        method: "POST",
-        body: formData,
-      });
-
-      if (!res.ok) {
-        const errJson = (await res.json().catch(() => ({}))) as {
-          error?: string;
-        };
-        throw new Error(errJson.error || `HTTP ${res.status}`);
-      }
-
-      if (!res.body) {
-        throw new Error("Server tidak mengembalikan stream progres.");
-      }
-
-      const reader = res.body.getReader();
-      const decoder = new TextDecoder();
-      let buffer = "";
-
-      while (true) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        const chunks = buffer.split("\n\n");
-        buffer = chunks.pop() ?? "";
-
-        for (const chunk of chunks) {
-          const dataLine = chunk
-            .split("\n")
-            .find((l) => l.startsWith("data:"));
-          if (!dataLine) continue;
-          const payload = JSON.parse(
-            dataLine.slice(5).trim()
-          ) as IngestProgressEvent;
-
-          setIngestStage(payload.stage);
-          setIngestMessage(payload.label);
-          if (payload.stage === "error") {
-            setIngestError(payload.detail || payload.label);
-          } else if (payload.stage === "done") {
-            setIngestedFiles((prev) =>
-              prev.includes(selectedFile.name)
-                ? prev
-                : [selectedFile.name, ...prev]
-            );
-          }
-        }
-      }
+      const result = await ingestDocument({ file: selectedFile, baseUrl: apiBaseUrl });
+      setSessionId(result.session_id);
+      setUploadedName(sanitizeDisplayName(result.filename || selectedFile.name));
+      setPageCount(result.page_count);
+      setIngestOk("Dokumen siap. Silakan ajukan pertanyaan.");
+      setMessages([]);
     } catch (err) {
-      setIngestStage("error");
-      setIngestError(
-        err instanceof Error ? err.message : "Gagal memproses ingesti file."
-      );
+      setIngestError(err instanceof Error ? err.message : "Gagal mengunggah dokumen.");
     } finally {
       setIngesting(false);
+      setStatusText("");
     }
   };
 
-  const sendMessage = async (rawPrompt: string) => {
-    const trimmed = rawPrompt.trim();
-    if (!trimmed || sending) return;
+  const applyStyle = (style: CitationStyle) => {
+    setCitationStyle(style);
+    const cleaned = input.replace(/^\/(human|natural)\s*/i, "");
+    const opt = STYLE_OPTIONS.find((o) => o.value === style);
+    setInput((opt?.prefix || "") + cleaned);
+  };
 
-    const userMsg: ChatMessage = {
-      id: `u-${Date.now()}`,
-      role: "user",
-      text: trimmed,
-    };
-    const assistantId = `a-${Date.now() + 1}`;
-    const placeholderMsg: ChatMessage = {
-      id: assistantId,
-      role: "assistant",
-      text: "",
-      isStreaming: true,
-    };
+  const handleSend = async () => {
+    const trimmed = input.trim();
+    if (!trimmed || !sessionId || sending) return;
+    if (trimmed.length > MAX_QUESTION_CHARS) {
+      setStatusText("");
+      setMessages((prev) => [...prev, { id: uid("e"), role: "assistant", text: "", error: `Pertanyaan terlalu panjang (maks ${MAX_QUESTION_CHARS} karakter).` }]);
+      return;
+    }
 
-    setMessages((prev) => [...prev, userMsg, placeholderMsg]);
-    setInput("");
+    const styleForSend = detectPrefixStyle(trimmed) ?? citationStyle;
+    const userMsg: ChatMessage = { id: uid("u"), role: "user", text: trimmed, citationStyle: styleForSend };
+    const asstId = uid("a");
+    const asstMsg: ChatMessage = { id: asstId, role: "assistant", text: "", isStreaming: true, citationStyle: styleForSend, sources: [] };
+    setMessages((prev) => [...prev, userMsg, asstMsg]);
+    setInput(styleForSend === "human" ? "/human " : styleForSend === "natural" ? "/natural " : "");
     setSending(true);
-    setActiveStatus("Mengirim pertanyaan ke Agent...");
+    setStatusText("Memvalidasi & membaca konteks dokumen...");
 
+    let accumulated = "";
+    let latestSources: CitationSource[] = [];
     try {
-      const res = await fetch("/api/chat", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          message: trimmed,
-          sessionId,
-        }),
-      });
-
-      if (!res.ok) {
-        const errJson = (await res.json().catch(() => ({}))) as {
-          error?: string;
-        };
-        throw new Error(errJson.error || `HTTP ${res.status}`);
-      }
-
-      if (!res.body) {
-        throw new Error("Respons stream chat kosong.");
-      }
-
-      const reader = res.body.getReader();
-      const decoder = new TextDecoder();
-      let buffer = "";
-      let accumulated = "";
-
-      while (true) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        const events = buffer.split("\n\n");
-        buffer = events.pop() ?? "";
-
-        for (const evtBlock of events) {
-          const lines = evtBlock.split("\n");
-          const eventLine = lines.find((l) => l.startsWith("event:"));
-          const dataLine = lines.find((l) => l.startsWith("data:"));
-          if (!dataLine) continue;
-
-          const evtType = eventLine ? eventLine.slice(6).trim() : "message";
-          const payload = JSON.parse(dataLine.slice(5).trim()) as Record<
-            string,
-            string
-          >;
-
-          if (evtType === "status" && payload.status) {
-            setActiveStatus(payload.status);
-          } else if (evtType === "token" && payload.chunk) {
-            accumulated += payload.chunk;
-            setMessages((prev) =>
-              prev.map((m) =>
-                m.id === assistantId ? { ...m, text: accumulated } : m
-              )
-            );
-          } else if (evtType === "final") {
-            const finalText = payload.text || accumulated;
-            setMessages((prev) =>
-              prev.map((m) =>
-                m.id === assistantId
-                  ? { ...m, text: finalText, isStreaming: false }
-                  : m
-              )
-            );
-          } else if (evtType === "error") {
-            throw new Error(
-              payload.error || "Terjadi kesalahan saat memanggil Langflow."
-            );
+      await streamChat({
+        message: trimmed,
+        sessionId,
+        citationStyle: styleForSend,
+        baseUrl: apiBaseUrl,
+        onStatus: (s) => setStatusText(s),
+        onMeta: (meta) => {
+          if (meta.sources?.length) {
+            latestSources = meta.sources;
+            setMessages((prev) => prev.map((m) => (m.id === asstId ? { ...m, sources: meta.sources } : m)));
           }
-        }
-      }
-
-      setMessages((prev) =>
-        prev.map((m) =>
-          m.id === assistantId ? { ...m, isStreaming: false } : m
-        )
-      );
+          if (meta.citation_style) {
+            setMessages((prev) => prev.map((m) => (m.id === asstId ? { ...m, citationStyle: meta.citation_style } : m)));
+          }
+        },
+        onToken: (chunk) => {
+          accumulated += chunk;
+          setMessages((prev) => prev.map((m) => (m.id === asstId ? { ...m, text: accumulated } : m)));
+        },
+        onFinal: (payload) => {
+          const finalText = (payload.formatted_text_with_citations || payload.text || accumulated || "").trim();
+          const finalSources = payload.sources?.length ? payload.sources : latestSources;
+          setMessages((prev) =>
+            prev.map((m) =>
+              m.id === asstId
+                ? { ...m, text: finalText, sources: finalSources, citationStyle: payload.citation_style || m.citationStyle, isStreaming: false }
+                : m
+            )
+          );
+        },
+        onError: (msg) => { throw new Error(msg); },
+      });
     } catch (err) {
-      const errText =
-        err instanceof Error
-          ? err.message
-          : "Tidak dapat terhubung ke server Langflow.";
-      setMessages((prev) =>
-        prev.map((m) =>
-          m.id === assistantId
-            ? {
-                ...m,
-                text: `**Koneksi Langflow Gagal**\n\n${errText}\n\nPastikan server Langflow berjalan dengan flow \`${SMARTREAD_DEFAULTS.flowName}\` dan Global Variables sudah terisi.`,
-                isStreaming: false,
-              }
-            : m
-        )
-      );
+      const msg = err instanceof Error ? err.message : "Gagal memproses permintaan.";
+      setMessages((prev) => prev.map((m) => (m.id === asstId ? { ...m, isStreaming: false, error: msg, text: m.text || "" } : m)));
     } finally {
       setSending(false);
-      setActiveStatus("");
+      setStatusText("");
+      setMessages((prev) => prev.map((m) => (m.id === asstId ? { ...m, isStreaming: false } : m)));
     }
   };
 
-  const handleLoadDemo = () => {
-    setMessages([
-      {
-        id: "demo-user",
-        role: "user",
-        text: "Tolong rangkum inti dokumen Modul Uji Coba RAG - Dinamika Demokrasi dan Tata Kelola Politik Modern.",
-        isDemo: true,
-      },
-      {
-        id: "demo-ai",
-        role: "assistant",
-        text: DEMO_SAMPLE_RESPONSE,
-        isDemo: true,
-      },
-    ]);
-  };
-
-  const handleRequestAnalogy = (term: string) => {
-    const prompt = `Berikan satu paragraf analogi sederhana untuk istilah "${term}" berdasarkan dokumen.`;
-    if (health?.connected) {
-      void sendMessage(prompt);
-    } else {
-      setMessages((prev) => [
-        ...prev,
-        { id: `demo-u-${Date.now()}`, role: "user", text: prompt, isDemo: true },
-        {
-          id: `demo-a-${Date.now() + 1}`,
-          role: "assistant",
-          isDemo: true,
-          text: `Bayangkan **${term}** seperti buku kas bersama di sebuah rapat warga: setiap keputusan dan angka dicatat terbuka agar semua anggota dapat memeriksa kebenarannya sebelum disetujui. *(Mode pratinjau lokal — hubungkan Langflow untuk jawaban langsung dari dokumen Anda.)*`,
-        },
-      ]);
+  const onComposerKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
+      void handleSend();
     }
   };
 
-  const handleResetSession = () => {
-    setMessages([]);
-    setSessionId(createSessionId());
-    setActiveStatus("");
-  };
-
-  const activeStageIdx = ingestStage
-    ? INGEST_STAGES.findIndex((s) => s.key === ingestStage)
-    : -1;
+  const connectionLabel = localHealth?.connected ? "Online" : "Offline";
+  const charCount = input.length;
 
   return (
-    <section
-      id="playground"
-      className="relative border-b border-[#466B8B]/25 py-16 sm:py-20"
+    <motion.section
+      id="workspace"
+      initial={{ opacity: 0, y: 8 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.32, ease: "easeOut", delay: 0.05 }}
+      className="space-y-5"
     >
-      <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
-        <div className="mb-8 flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
-          <div>
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-[#466B8B]/60 bg-[#1A3F75]/45 px-3 py-1 text-xs font-semibold text-[#8CB0CC]">
-              <Sparkles className="h-3.5 w-3.5" />
-              Interactive SmartRead Workspace
-            </span>
-            <h2 className="mt-3 text-2xl font-bold tracking-tight text-[#EEF5FA] sm:text-3xl">
-              Unggah Dokumen &amp; Tanya Asisten Baca Pintar
-            </h2>
-            <p className="mt-1.5 max-w-2xl text-sm text-[#D4E2EE]/75">
-              Alur atas mengindeks file Anda ke Astra DB (
-              <code className="font-mono text-[#8CB0CC]">
-                {SMARTREAD_DEFAULTS.astraDatabase}/
-                {collectionName}
-              </code>
-              ). Alur bawah menjalankan RAG Agent dengan visualisasi otomatis
-              3-bagian.
-            </p>
+      {/* Lapis 2: Satu Wadah Kerja Terpadu */}
+      <div className="rounded-3xl border border-[#E5FFF5]/25 bg-[#071A3D]/80 backdrop-blur-md shadow-[0_16px_50px_rgba(3,10,28,0.28)]">
+        <div className="border-b border-[#E5FFF5]/10 px-4 py-4 sm:px-6">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <p className="text-[11px] font-medium tracking-[0.14em] text-[#73D9C2] uppercase">Lapis Kerja</p>
+              <h3 className="mt-1 text-lg font-semibold text-[#E5FFF5]">Upload, tanya, dan pilih gaya sitasi</h3>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="pill-outline inline-flex items-center gap-2 rounded-full px-3 py-1.5 text-[11px] font-medium text-[#E5FFF5]">
+                <span className={`h-1.5 w-1.5 rounded-full ${localHealth?.connected ? "bg-[#73D9C2]" : "bg-amber-200"}`} />
+                Backend {checking ? "..." : connectionLabel}
+              </span>
+              <motion.button
+                type="button"
+                whileTap={{ scale: 0.98 }}
+                onClick={() => void refreshHealth()}
+                className="pill-outline focus-ring rounded-full px-3 py-1.5 text-[11px] font-medium text-[#E5FFF5] hover:bg-[#E5FFF5]/[0.1]"
+              >
+                Cek koneksi
+              </motion.button>
+            </div>
           </div>
-
-          <button
-            type="button"
-            onClick={handleLoadDemo}
-            className="inline-flex items-center gap-2 self-start rounded-full border border-[#8CB0CC]/50 bg-[#1A3F75]/50 px-4 py-2 text-xs font-semibold text-[#D4E2EE] transition hover:border-[#D4E2EE] hover:bg-[#1A3F75]"
-          >
-            <Play className="h-3.5 w-3.5 text-[#8CB0CC]" />
-            <span>Pratinjau Output 3-Bagian (Demo)</span>
-          </button>
         </div>
 
-        {/* Offline Helper Banner */}
-        {health && !health.connected && (
-          <div className="mb-6 flex flex-col justify-between gap-3 rounded-2xl border border-[#8CB0CC]/40 bg-[#1A3F75]/35 px-4 py-3.5 text-xs text-[#D4E2EE] sm:flex-row sm:items-center">
-            <div className="flex items-start gap-2.5">
-              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-[#8CB0CC]" />
-              <div>
-                <span className="font-semibold text-[#EEF5FA]">
-                  Status Langflow ({health.baseUrl}):
-                </span>{" "}
-                {health.error ||
-                  `Jalankan Langflow Desktop / server dengan flow ${health.flowId} untuk mengaktifkan ingesti & chat live.`}{" "}
-                Anda tetap dapat mencoba tombol{" "}
-                <span className="font-semibold text-[#EEF5FA]">
-                  Pratinjau Output 3-Bagian
-                </span>
-                .
-              </div>
+        <div className="space-y-5 px-4 py-5 sm:px-6">
+          {/* Upload + file info */}
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label className="text-sm font-medium text-[#E5FFF5]">Dokumen PDF</label>
+              <span className="text-[11px] font-normal text-[#DDF7F2]/60">Maks. 10 MB</span>
             </div>
-          </div>
-        )}
 
-        <div className="grid gap-6 lg:grid-cols-12">
-          {/* LEFT PANEL: Document Ingestion (Upper Flow) */}
-          <div className="flex flex-col gap-5 lg:col-span-4">
-            <div className="rounded-3xl border border-[#466B8B]/50 bg-gradient-to-b from-[#1A3F75]/55 to-[#0B1B3A]/95 p-5 shadow-xl shadow-[#00002A]/60">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-[#466B8B]/35 text-[#8CB0CC]">
-                    <UploadCloud className="h-4 w-4" />
-                  </div>
-                  <div>
-                    <h3 className="text-sm font-bold text-[#EEF5FA]">
-                      1. Ingesti Dokumen
-                    </h3>
-                    <p className="text-[11px] text-[#8CB0CC]">
-                      Read File → Split Text → Astra DB
-                    </p>
-                  </div>
-                </div>
-              </div>
-
-              {/* Dropzone */}
-              <div
-                onDragOver={(e) => e.preventDefault()}
-                onDrop={handleDrop}
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="application/pdf,.pdf"
+                className="hidden"
+                onChange={(e) => onPickFile(e.target.files?.[0] || null)}
+              />
+              <motion.button
+                type="button"
+                whileTap={{ scale: 0.98 }}
                 onClick={() => fileInputRef.current?.click()}
-                role="button"
-                tabIndex={0}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" || e.key === " ") {
-                    fileInputRef.current?.click();
-                  }
-                }}
-                className="mt-4 cursor-pointer rounded-2xl border border-dashed border-[#8CB0CC]/50 bg-[#00002A]/45 p-5 text-center transition hover:border-[#D4E2EE] hover:bg-[#00002A]/65"
+                className="pill-outline focus-ring inline-flex items-center gap-2 self-start rounded-full px-4 py-2.5 text-sm font-medium text-[#E5FFF5] hover:bg-[#E5FFF5]/[0.1]"
               >
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  accept={SMARTREAD_VALID_EXTENSIONS.map((e) => `.${e}`).join(",")}
-                  className="hidden"
-                  onChange={(e) =>
-                    handleFileChange(e.target.files?.[0] ?? null)
-                  }
-                />
-                <FileText className="mx-auto h-8 w-8 text-[#8CB0CC]" />
-                {selectedFile ? (
-                  <div className="mt-2">
-                    <p className="truncate text-xs font-semibold text-[#EEF5FA]">
-                      {selectedFile.name}
-                    </p>
-                    <p className="mt-0.5 text-[11px] text-[#8CB0CC]">
-                      {(selectedFile.size / 1024).toFixed(1)} KB • Klik untuk
-                      ganti file
-                    </p>
-                  </div>
-                ) : (
-                  <div className="mt-2">
-                    <p className="text-xs font-semibold text-[#EEF5FA]">
-                      Seret dokumen ke sini atau klik pilih file
-                    </p>
-                    <p className="mt-1 text-[11px] text-[#D4E2EE]/65">
-                      Mendukung PDF, DOCX, TXT, MD, CSV, JSON, dll.
-                    </p>
-                  </div>
-                )}
-              </div>
+                <FileUp className="h-4 w-4 text-[#73D9C2]" />
+                <span>{selectedFile ? "Ganti PDF" : "Pilih PDF"}</span>
+              </motion.button>
 
-              {/* Advanced Ingestion Parameters matching JSON */}
-              <button
+              <motion.button
                 type="button"
-                onClick={() => setShowAdvancedIngest((v) => !v)}
-                className="mt-3 flex w-full items-center justify-between rounded-xl border border-[#466B8B]/35 bg-[#0B1B3A]/70 px-3 py-2 text-xs font-medium text-[#D4E2EE]/85 transition hover:border-[#8CB0CC]/60"
-              >
-                <span className="flex items-center gap-1.5">
-                  <Settings2 className="h-3.5 w-3.5 text-[#8CB0CC]" />
-                  <span>Parameter Flow ({collectionName})</span>
-                </span>
-                {showAdvancedIngest ? (
-                  <ChevronUp className="h-3.5 w-3.5" />
-                ) : (
-                  <ChevronDown className="h-3.5 w-3.5" />
-                )}
-              </button>
-
-              {showAdvancedIngest && (
-                <div className="mt-2.5 space-y-3 rounded-2xl border border-[#466B8B]/35 bg-[#00002A]/50 p-3.5 text-xs">
-                  <div>
-                    <label className="block text-[11px] font-medium text-[#8CB0CC]">
-                      Astra DB Collection
-                    </label>
-                    <select
-                      value={collectionName}
-                      onChange={(e) => setCollectionName(e.target.value)}
-                      className="mt-1 w-full rounded-lg border border-[#466B8B]/60 bg-[#0B1B3A] px-2.5 py-1.5 text-xs text-[#EEF5FA] focus:border-[#8CB0CC] focus:outline-none"
-                    >
-                      {SMARTREAD_DEFAULTS.availableCollections.map((col) => (
-                        <option key={col} value={col}>
-                          {col}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-2.5">
-                    <div>
-                      <label className="block text-[11px] font-medium text-[#8CB0CC]">
-                        Chunk Size
-                      </label>
-                      <input
-                        type="number"
-                        min={200}
-                        max={4000}
-                        value={chunkSize}
-                        onChange={(e) =>
-                          setChunkSize(Number(e.target.value) || 1000)
-                        }
-                        className="mt-1 w-full rounded-lg border border-[#466B8B]/60 bg-[#0B1B3A] px-2.5 py-1.5 font-mono text-xs text-[#EEF5FA] focus:border-[#8CB0CC] focus:outline-none"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[11px] font-medium text-[#8CB0CC]">
-                        Chunk Overlap
-                      </label>
-                      <input
-                        type="number"
-                        min={0}
-                        max={1000}
-                        value={chunkOverlap}
-                        onChange={(e) =>
-                          setChunkOverlap(Number(e.target.value) || 0)
-                        }
-                        className="mt-1 w-full rounded-lg border border-[#466B8B]/60 bg-[#0B1B3A] px-2.5 py-1.5 font-mono text-xs text-[#EEF5FA] focus:border-[#8CB0CC] focus:outline-none"
-                      />
-                    </div>
-                  </div>
-
-                  <label className="flex cursor-pointer items-center justify-between gap-2 pt-1">
-                    <span className="text-[11px] text-[#D4E2EE]/85">
-                      Advanced Parser (Docling OCR)
-                    </span>
-                    <input
-                      type="checkbox"
-                      checked={advancedMode}
-                      onChange={(e) => setAdvancedMode(e.target.checked)}
-                      className="h-4 w-4 accent-[#8CB0CC]"
-                    />
-                  </label>
-                </div>
-              )}
-
-              <button
-                type="button"
+                whileTap={{ scale: 0.98 }}
+                onClick={() => void handleIngest()}
                 disabled={!selectedFile || ingesting}
-                onClick={handleIngest}
-                className="mt-4 flex w-full items-center justify-center gap-2 rounded-xl bg-[#D4E2EE] px-4 py-2.5 text-xs font-bold text-[#00002A] transition hover:bg-[#EEF5FA] disabled:cursor-not-allowed disabled:opacity-45"
+                className="focus-ring inline-flex items-center justify-center gap-2 self-start rounded-full border border-[#73D9C2]/40 bg-gradient-to-r from-[#16A6B6] to-[#73D9C2] px-5 py-2.5 text-sm font-medium text-[#04233F] disabled:cursor-not-allowed disabled:opacity-50"
               >
-                {ingesting ? (
-                  <>
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                    <span>Memproses Ingesti...</span>
-                  </>
-                ) : (
-                  <>
-                    <Database className="h-4 w-4" />
-                    <span>Proses &amp; Simpan ke Astra DB</span>
-                  </>
-                )}
-              </button>
+                {ingesting ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-4 w-4" />}
+                <span>{ingesting ? "Memproses..." : "Proses Dokumen"}</span>
+              </motion.button>
 
-              {/* Live 4-stage pipeline status */}
-              {ingestStage && (
-                <div className="mt-4 space-y-2 rounded-2xl border border-[#466B8B]/40 bg-[#00002A]/55 p-3">
-                  {INGEST_STAGES.map((step, idx) => {
-                    const isDone =
-                      ingestStage === "done" ||
-                      (activeStageIdx > idx && ingestStage !== "error");
-                    const isCurrent =
-                      ingestStage === step.key && ingestStage !== "done";
-
-                    return (
-                      <div
-                        key={step.key}
-                        className="flex items-center gap-2 text-xs"
-                      >
-                        {isDone ? (
-                          <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
-                        ) : isCurrent ? (
-                          <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[#8CB0CC]" />
-                        ) : (
-                          <span className="h-3.5 w-3.5 shrink-0 rounded-full border border-[#466B8B]/60" />
-                        )}
-                        <span
-                          className={
-                            isDone || isCurrent
-                              ? "font-medium text-[#EEF5FA]"
-                              : "text-[#D4E2EE]/50"
-                          }
-                        >
-                          {step.label}
-                        </span>
-                      </div>
-                    );
-                  })}
-
-                  {ingestMessage && !ingestError && (
-                    <p className="pt-1 text-[11px] text-[#8CB0CC]">
-                      {ingestMessage}
-                    </p>
-                  )}
-                  {ingestError && (
-                    <p className="pt-1 text-[11px] text-amber-300">
-                      {ingestError}
-                    </p>
-                  )}
-                </div>
-              )}
-
-              {ingestedFiles.length > 0 && (
-                <div className="mt-4 border-t border-[#466B8B]/30 pt-3">
-                  <p className="text-[11px] font-semibold text-[#8CB0CC]">
-                    Terindeks di Sesi Ini:
-                  </p>
-                  <div className="mt-1.5 flex flex-wrap gap-1.5">
-                    {ingestedFiles.map((name) => (
-                      <span
-                        key={name}
-                        className="rounded-full border border-[#466B8B]/50 bg-[#1A3F75]/50 px-2.5 py-0.5 text-[11px] text-[#EEF5FA]"
-                      >
-                        {name}
-                      </span>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </div>
-
-            {/* Session Info Card */}
-            <div className="rounded-2xl border border-[#466B8B]/40 bg-[#0B1B3A]/85 p-4 text-xs">
-              <div className="flex items-center justify-between gap-2">
-                <div>
-                  <span className="text-[11px] font-semibold text-[#8CB0CC]">
-                    Memori Percakapan (n={SMARTREAD_DEFAULTS.memoryWindow})
+              <div className="flex flex-wrap items-center gap-2 min-w-0">
+                {selectedFile && !uploadedName ? (
+                  <span className="pill-outline inline-flex max-w-full items-center gap-2 rounded-full px-3 py-1.5 text-[11px] font-medium text-[#E5FFF5]">
+                    <FileText className="h-3.5 w-3.5 shrink-0 text-[#73D9C2]" />
+                    <span className="truncate">{sanitizeDisplayName(selectedFile.name)}</span>
                   </span>
-                  <p className="mt-0.5 font-mono text-[11px] text-[#D4E2EE]/80">
-                    {sessionId}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={handleResetSession}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#466B8B]/60 bg-[#1A3F75]/45 px-2.5 py-1.5 text-[11px] font-semibold text-[#D4E2EE] transition hover:border-[#8CB0CC]"
-                >
-                  <RotateCcw className="h-3 w-3" />
-                  <span>Sesi Baru</span>
-                </button>
+                ) : null}
+                {uploadedName ? (
+                  <>
+                    <span className="pill-outline inline-flex max-w-full items-center gap-2 rounded-full px-3 py-1.5 text-[11px] font-medium text-[#E5FFF5]">
+                      <FileText className="h-3.5 w-3.5 shrink-0 text-[#73D9C2]" />
+                      <span className="truncate">{uploadedName}</span>
+                    </span>
+                    <span className="inline-flex items-center rounded-full border border-[#73D9C2]/35 bg-[#16A6B6]/15 px-3 py-1.5 text-[11px] font-medium text-[#BFF7EA]">
+                      {pageCount ?? 0} halaman
+                    </span>
+                  </>
+                ) : null}
               </div>
             </div>
+
+            <AnimatePresence mode="wait">
+              {ingestError ? (
+                <motion.div
+                  key="ingest-err"
+                  initial={{ opacity: 0, y: 8 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: 6 }}
+                  transition={{ duration: 0.25, ease: "easeOut" }}
+                  className="flex items-start gap-2 rounded-2xl border border-amber-200/25 bg-amber-200/10 px-3 py-2.5 text-[12px] text-amber-50"
+                >
+                  <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                  <span>{ingestError}</span>
+                </motion.div>
+              ) : ingestOk ? (
+                <motion.div
+                  key="ingest-ok"
+                  initial={{ opacity: 0, y: 8 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: 6 }}
+                  transition={{ duration: 0.25, ease: "easeOut" }}
+                  className="rounded-2xl border border-[#73D9C2]/25 bg-[#16A6B6]/10 px-3 py-2.5 text-[12px] font-normal text-[#D9F8F2]"
+                >
+                  {ingestOk}
+                </motion.div>
+              ) : null}
+            </AnimatePresence>
           </div>
 
-          {/* RIGHT PANEL: Chat & 3-Part Structured Cards (Lower Flow) */}
-          <div className="flex flex-col rounded-3xl border border-[#466B8B]/50 bg-[#0B1B3A]/90 shadow-xl shadow-[#00002A]/65 lg:col-span-8">
-            {/* Chat Header */}
-            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#466B8B]/35 px-5 py-3.5">
-              <div>
-                <h3 className="text-sm font-bold text-[#EEF5FA]">
-                  2. Tanya Jawab Asisten Baca Pintar
-                </h3>
-                <p className="text-[11px] text-[#8CB0CC]">
-                  Agent ({SMARTREAD_DEFAULTS.llmModel}) • Tool: Astra DB{" "}
-                  <code className="font-mono">search_documents</code> (top{" "}
-                  {SMARTREAD_DEFAULTS.topK})
-                </p>
-              </div>
-              {activeStatus && (
-                <div className="inline-flex items-center gap-1.5 rounded-full border border-[#8CB0CC]/45 bg-[#1A3F75]/60 px-3 py-1 text-[11px] font-medium text-[#EEF5FA]">
-                  <Loader2 className="h-3 w-3 animate-spin text-[#8CB0CC]" />
-                  <span>{activeStatus}</span>
-                </div>
-              )}
-            </div>
+          <div className="h-px bg-[#E5FFF5]/10" />
 
-            {/* Messages Area */}
-            <div className="flex-1 space-y-5 overflow-y-auto p-5 min-h-[420px] max-h-[600px]">
-              {messages.length === 0 ? (
-                <div className="flex h-full min-h-[340px] flex-col items-center justify-center text-center">
-                  <div className="flex h-14 w-14 items-center justify-center rounded-2xl border border-[#8CB0CC]/35 bg-[#1A3F75]/55 text-[#8CB0CC]">
-                    <Sparkles className="h-6 w-6" />
-                  </div>
-                  <h4 className="mt-4 text-base font-bold text-[#EEF5FA]">
-                    Siap Membaca &amp; Membedah Dokumen Anda
-                  </h4>
-                  <p className="mt-1.5 max-w-md text-xs leading-relaxed text-[#D4E2EE]/75">
-                    Setiap pertanyaan akan otomatis memanggil pencarian vektor
-                    Astra DB dan menyusun jawaban dalam 3 bagian: Inti Utama,
-                    Poin Kunci, dan Penjelasan Singkat Istilah.
-                  </p>
-                  <div className="mt-6 flex flex-wrap justify-center gap-2">
-                    {QUICK_PROMPTS.map((q) => (
-                      <button
-                        key={q}
-                        type="button"
-                        onClick={() => void sendMessage(q)}
-                        className="rounded-full border border-[#466B8B]/60 bg-[#1A3F75]/35 px-3.5 py-1.5 text-xs font-medium text-[#D4E2EE] transition hover:border-[#8CB0CC] hover:bg-[#1A3F75]/75"
-                      >
-                        {q}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              ) : (
-                messages.map((msg) =>
-                  msg.role === "user" ? (
-                    <div key={msg.id} className="flex justify-end">
-                      <div className="max-w-[85%] rounded-2xl rounded-br-sm border border-[#8CB0CC]/40 bg-gradient-to-br from-[#1A3F75] to-[#466B8B]/80 px-4 py-2.5 text-sm text-[#EEF5FA] shadow-md">
-                        {msg.isDemo && (
-                          <span className="mb-1 block text-[10px] font-semibold tracking-wide text-[#D4E2EE]/75 uppercase">
-                            Contoh Pertanyaan
-                          </span>
-                        )}
-                        <p className="whitespace-pre-wrap leading-relaxed">
-                          {msg.text}
-                        </p>
-                      </div>
-                    </div>
-                  ) : (
-                    <div key={msg.id} className="max-w-full">
-                      <StructuredResponseCard
-                        text={msg.text}
-                        isStreaming={msg.isStreaming}
-                        onRequestAnalogy={handleRequestAnalogy}
-                      />
-                    </div>
-                  )
-                )
-              )}
-              <div ref={chatEndRef} />
-            </div>
-
-            {/* Composer */}
-            <div className="border-t border-[#466B8B]/35 bg-[#00002A]/45 p-4">
-              {messages.length > 0 && (
-                <div className="mb-2.5 flex flex-wrap gap-1.5">
-                  {QUICK_PROMPTS.map((q) => (
+          {/* Citation style selector */}
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+              <span className="text-sm font-medium text-[#E5FFF5]">Gaya Sitasi:</span>
+              <div className="pill-outline inline-flex items-center gap-1 rounded-full p-1">
+                {STYLE_OPTIONS.map((opt) => {
+                  const active = activeStyle === opt.value;
+                  return (
                     <button
-                      key={q}
+                      key={opt.value}
                       type="button"
-                      disabled={sending}
-                      onClick={() => void sendMessage(q)}
-                      className="rounded-full border border-[#466B8B]/45 bg-[#0B1B3A] px-2.5 py-1 text-[11px] text-[#8CB0CC] transition hover:border-[#8CB0CC] hover:text-[#EEF5FA] disabled:opacity-45"
+                      onClick={() => applyStyle(opt.value)}
+                      className="focus-ring relative rounded-full px-3.5 py-1.5 text-[12px] font-medium transition-colors"
+                      aria-pressed={active}
                     >
-                      {q}
+                      {active ? (
+                        <motion.span
+                          layoutId="citation-style-pill"
+                          className="absolute inset-0 rounded-full border border-[#73D9C2]/45 bg-[#16A6B6]/35"
+                          transition={{ type: "spring", stiffness: 420, damping: 34, mass: 0.6 }}
+                        />
+                      ) : null}
+                      <span className={`relative z-10 ${active ? "text-[#E5FFF5]" : "text-[#DDF7F2]/75 hover:text-[#E5FFF5]"}`}>
+                        {opt.label}
+                      </span>
                     </button>
-                  ))}
-                </div>
-              )}
-
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  void sendMessage(input);
-                }}
-                className="flex items-end gap-2.5"
-              >
-                <textarea
-                  rows={2}
-                  value={input}
-                  onChange={(e) => setInput(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" && !e.shiftKey) {
-                      e.preventDefault();
-                      void sendMessage(input);
-                    }
-                  }}
-                  placeholder="Tanyakan isi dokumen, rangkuman bab, angka, atau istilah teknis..."
-                  className="flex-1 resize-none rounded-2xl border border-[#466B8B]/60 bg-[#0B1B3A] px-4 py-2.5 text-sm text-[#EEF5FA] placeholder-[#8CB0CC]/55 focus:border-[#8CB0CC] focus:outline-none"
-                />
-                <button
-                  type="submit"
-                  disabled={sending || !input.trim()}
-                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-[#D4E2EE] text-[#00002A] shadow-md transition hover:bg-[#EEF5FA] disabled:cursor-not-allowed disabled:opacity-45"
-                  aria-label="Kirim pertanyaan"
-                >
-                  {sending ? (
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                  ) : (
-                    <Send className="h-4 w-4" />
-                  )}
-                </button>
-              </form>
+                  );
+                })}
+              </div>
+              <span className="text-[11px] font-normal text-[#DDF7F2]/60">
+                {activeStyle === "human"
+                  ? "Hangat, jelas, mudah dipahami."
+                  : activeStyle === "natural"
+                  ? "Mengalir, lugas, profesional."
+                  : "Ringkas dan terstruktur."}
+              </span>
             </div>
           </div>
+
+          {/* Question input */}
+          <div className="space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <label htmlFor="question-input" className="text-sm font-medium text-[#E5FFF5]">Pertanyaan</label>
+              <span className={`text-[11px] ${charCount > MAX_QUESTION_CHARS ? "text-amber-200" : "text-[#DDF7F2]/55"}`}>
+                {charCount}/{MAX_QUESTION_CHARS}
+              </span>
+            </div>
+            <div className="rounded-2xl border border-[#E5FFF5]/20 bg-[#E5FFF5]/[0.04] p-2 focus-within:border-[#73D9C2]/45">
+              <textarea
+                id="question-input"
+                value={input}
+                onChange={(e) => setInput(e.target.value.slice(0, MAX_QUESTION_CHARS + 200))}
+                onKeyDown={onComposerKeyDown}
+                rows={3}
+                maxLength={MAX_QUESTION_CHARS + 200}
+                placeholder={sessionId ? "Contoh: /human rangkum poin penting dokumen ini..." : "Unggah PDF dulu, lalu tulis pertanyaan di sini..."}
+                className="min-h-[84px] w-full resize-y bg-transparent px-2 py-2 text-sm font-normal leading-relaxed text-[#E5FFF5] placeholder:text-[#DDF7F2]/40 outline-none"
+                disabled={sending}
+              />
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#E5FFF5]/10 px-1 pt-2">
+                <p className="text-[10px] font-normal text-[#DDF7F2]/55">
+                  Enter untuk kirim • Shift+Enter baris baru
+                </p>
+                <motion.button
+                  type="button"
+                  whileTap={{ scale: 0.98 }}
+                  onClick={() => void handleSend()}
+                  disabled={!canChat || charCount > MAX_QUESTION_CHARS}
+                  className="focus-ring inline-flex items-center gap-2 rounded-full border border-[#73D9C2]/40 bg-gradient-to-r from-[#16A6B6] to-[#73D9C2] px-4 py-2 text-sm font-medium text-[#04233F] disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  {sending ? <Loader2 className="h-4 w-4 animate-spin" /> : <ArrowUp className="h-4 w-4" />}
+                  <span>{sending ? "Memproses" : "Kirim"}</span>
+                </motion.button>
+              </div>
+            </div>
+            {!sessionId ? (
+              <p className="text-[11px] font-normal text-[#F7E7A1]/90">Unggah dan proses dokumen sebelum mengirim pertanyaan.</p>
+            ) : null}
+          </div>
+
+          {/* Progress status */}
+          <AnimatePresence mode="wait">
+            {statusText ? (
+              <motion.div
+                key={statusText}
+                initial={{ opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: 6 }}
+                transition={{ duration: 0.25, ease: "easeOut" }}
+                className="flex items-center gap-2 rounded-2xl border border-[#16A6B6]/25 bg-[#16A6B6]/10 px-3 py-2.5 text-[12px] font-medium text-[#D9F8F2]"
+              >
+                <Loader2 className="h-3.5 w-3.5 animate-spin text-[#73D9C2]" />
+                <span>{statusText}</span>
+              </motion.div>
+            ) : null}
+          </AnimatePresence>
         </div>
       </div>
-    </section>
+
+      {/* Lapis 3: Hasil Baca & Referensi */}
+      <div className="space-y-4">
+        <div className="flex items-center justify-between gap-3">
+          <div>
+            <p className="text-[11px] font-medium tracking-[0.14em] text-[#73D9C2] uppercase">Hasil Baca & Referensi</p>
+            <p className="mt-1 text-sm font-normal text-[#DDF7F2]/72">Jawaban bersitasi dan sumber kutipan ditampilkan terpisah agar mudah dicek.</p>
+          </div>
+          {messages.length > 0 ? (
+            <span className="pill-outline rounded-full px-3 py-1 text-[10px] font-medium text-[#DDF7F2]/80">{messages.filter(m=>m.role==="assistant").length} respons</span>
+          ) : null}
+        </div>
+
+        {messages.length === 0 ? (
+          <div className="rounded-3xl border border-[#E5FFF5]/15 bg-[#071A3D]/35 px-5 py-8 text-center backdrop-blur-md">
+            <p className="text-sm font-medium text-[#E5FFF5]">Belum ada hasil.</p>
+            <p className="mt-2 text-sm font-normal leading-relaxed text-[#DDF7F2]/68">
+              Hasil sintesis dan kartu sumber akan muncul di sini.
+            </p>
+          </div>
+        ) : null}
+
+        <div className="space-y-4">
+          <AnimatePresence initial={false}>
+            {messages.map((msg) => (
+              <motion.div
+                key={msg.id}
+                initial={{ opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.28, ease: "easeOut" }}
+                className={msg.role === "user" ? "flex justify-end" : "flex justify-start"}
+              >
+                {msg.role === "user" ? (
+                  <div className="max-w-[92%] rounded-2xl rounded-br-md border border-[#73D9C2]/25 bg-[#16A6B6]/12 px-4 py-3 sm:max-w-[78%]">
+                    <div className="mb-1.5 flex items-center gap-2 text-[10px] font-medium text-[#BFF7EA]/90">
+                      <span>Anda</span>
+                      {msg.citationStyle && msg.citationStyle !== "default" ? (
+                        <span className="rounded-full border border-[#E5FFF5]/20 bg-[#E5FFF5]/[0.06] px-2 py-0.5 text-[#E5FFF5]">/{msg.citationStyle}</span>
+                      ) : null}
+                    </div>
+                    <p className="whitespace-pre-wrap text-sm font-normal leading-relaxed text-[#E5FFF5]">{msg.text}</p>
+                  </div>
+                ) : (
+                  <div className="w-full">
+                    <StructuredResponseCard
+                      text={msg.text}
+                      isStreaming={msg.isStreaming}
+                      citationStyle={msg.citationStyle}
+                      sources={msg.sources}
+                      error={msg.error}
+                    />
+                  </div>
+                )}
+              </motion.div>
+            ))}
+          </AnimatePresence>
+          <div ref={resultEndRef} />
+        </div>
+      </div>
+    </motion.section>
   );
 }
