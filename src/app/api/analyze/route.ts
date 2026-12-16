@@ -1,5 +1,13 @@
 ﻿import { NextRequest } from "next/server";
-import { getGeminiClient, getSessionDoc, jsonError, normalizeCitationStyle } from "@/lib/server-smartread";
+import {
+  FAST_GEMINI_HTTP_OPTIONS,
+  GeminiFallbackError,
+  generateWithFallback,
+  getGeminiClient,
+  getSessionDoc,
+  jsonError,
+  normalizeCitationStyle,
+} from "@/lib/server-smartread";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -30,7 +38,6 @@ export async function POST(req: NextRequest) {
     return jsonError(err instanceof Error ? err.message : "GEMINI_API_KEY belum dikonfigurasi.", 500);
   }
 
-  const model = process.env.GEMINI_MODEL || "gemini-3.8-flash";
   const docText = doc.text.length > 120_000 ? doc.text.slice(0, 120_000) + "\n\n[Dokumen dipotong]" : doc.text;
   const prompt = [
     "Kamu adalah SmartRead. Jawab hanya berdasarkan dokumen.",
@@ -40,7 +47,15 @@ export async function POST(req: NextRequest) {
   ].join("\n");
 
   try {
-    const result = await ai.models.generateContent({ model, contents: prompt });
+    const { result, modelUsed } = await generateWithFallback(
+      (model) =>
+        ai.models.generateContent({
+          model,
+          contents: prompt,
+          config: { httpOptions: FAST_GEMINI_HTTP_OPTIONS },
+        }),
+      { preferredModel: process.env.GEMINI_MODEL }
+    );
     const text = (result.text || "").trim();
     return Response.json({
       ok: true,
@@ -50,9 +65,13 @@ export async function POST(req: NextRequest) {
       session_id: sessionId,
       filename: doc.filename,
       sources: [],
+      modelUsed,
     });
   } catch (err) {
-    return jsonError(err instanceof Error ? err.message : "Gagal memproses analisis.", 500);
+    const message = err instanceof Error ? err.message : "Gagal memproses analisis.";
+    const status = err instanceof GeminiFallbackError ? err.status : 500;
+    const modelUsed = err instanceof GeminiFallbackError ? err.modelUsed : undefined;
+    return jsonError(message, status, modelUsed ? { modelUsed } : undefined);
   }
 }
 

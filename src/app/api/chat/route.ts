@@ -1,5 +1,13 @@
 ﻿import { NextRequest } from "next/server";
-import { getGeminiClient, getSessionDoc, jsonError, normalizeCitationStyle } from "@/lib/server-smartread";
+import {
+  FAST_GEMINI_HTTP_OPTIONS,
+  GeminiFallbackError,
+  generateWithFallback,
+  getGeminiClient,
+  getSessionDoc,
+  jsonError,
+  normalizeCitationStyle,
+} from "@/lib/server-smartread";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -65,11 +73,17 @@ export async function POST(req: NextRequest) {
     return jsonError(msg, 500);
   }
 
-  const model = process.env.GEMINI_MODEL || "gemini-3.8-flash";
-
   if (!stream) {
     try {
-      const result = await ai.models.generateContent({ model, contents: prompt });
+      const { result, modelUsed } = await generateWithFallback(
+        (model) =>
+          ai.models.generateContent({
+            model,
+            contents: prompt,
+            config: { httpOptions: FAST_GEMINI_HTTP_OPTIONS },
+          }),
+        { preferredModel: process.env.GEMINI_MODEL }
+      );
       const text = (result.text || "").trim();
       return Response.json({
         text,
@@ -78,10 +92,13 @@ export async function POST(req: NextRequest) {
         session_id: sessionId,
         filename: doc.filename,
         sources: [],
+        modelUsed,
       });
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Gagal memproses permintaan.";
-      return jsonError(msg, 500);
+      const status = err instanceof GeminiFallbackError ? err.status : 500;
+      const modelUsed = err instanceof GeminiFallbackError ? err.modelUsed : undefined;
+      return jsonError(msg, status, modelUsed ? { modelUsed } : undefined);
     }
   }
 
@@ -102,7 +119,17 @@ export async function POST(req: NextRequest) {
       });
 
       try {
-        const streamResp = await ai.models.generateContentStream({ model, contents: prompt });
+        // Fallback dilakukan saat membuka stream. Jika stream sudah mengirim
+        // token lalu gagal, kami tidak mengulang agar teks tidak dobel.
+        const { result: streamResp, modelUsed } = await generateWithFallback(
+          (model) =>
+            ai.models.generateContentStream({
+              model,
+              contents: prompt,
+              config: { httpOptions: FAST_GEMINI_HTTP_OPTIONS },
+            }),
+          { preferredModel: process.env.GEMINI_MODEL }
+        );
         let accumulated = "";
         for await (const chunk of streamResp) {
           const t = chunk.text || "";
@@ -119,10 +146,12 @@ export async function POST(req: NextRequest) {
           session_id: sessionId,
           filename: doc.filename,
           sources: [],
+          modelUsed,
         });
       } catch (err) {
         const msg = err instanceof Error ? err.message : "Gagal memproses permintaan.";
-        send("error", { error: msg });
+        const modelUsed = err instanceof GeminiFallbackError ? err.modelUsed : undefined;
+        send("error", { error: msg, ...(modelUsed ? { modelUsed } : {}) });
       } finally {
         controller.close();
       }

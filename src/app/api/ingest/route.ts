@@ -1,5 +1,12 @@
 ﻿import { NextRequest } from "next/server";
-import { getGeminiClient, jsonError, saveSessionDoc } from "@/lib/server-smartread";
+import {
+  FAST_GEMINI_HTTP_OPTIONS,
+  GeminiFallbackError,
+  generateWithFallback,
+  getGeminiClient,
+  jsonError,
+  saveSessionDoc,
+} from "@/lib/server-smartread";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -40,7 +47,6 @@ export async function POST(req: NextRequest) {
     const base64 = Buffer.from(bytes).toString("base64");
 
     const ai = getGeminiClient();
-    const model = process.env.GEMINI_MODEL || "gemini-3.8-flash";
 
     const prompt = [
       "Ekstrak isi dokumen PDF ini menjadi teks polos yang rapi untuk keperluan tanya-jawab.",
@@ -48,23 +54,28 @@ export async function POST(req: NextRequest) {
       "Jika ada halaman, pertahankan pemisah alami; jangan menambah komentar.",
     ].join(" ");
 
-    const result = await ai.models.generateContent({
-      model,
-      contents: [
-        {
-          role: "user",
-          parts: [
-            { text: prompt },
+    const { result, modelUsed } = await generateWithFallback(
+      (model) =>
+        ai.models.generateContent({
+          model,
+          contents: [
             {
-              inlineData: {
-                mimeType: "application/pdf",
-                data: base64,
-              },
+              role: "user",
+              parts: [
+                { text: prompt },
+                {
+                  inlineData: {
+                    mimeType: "application/pdf",
+                    data: base64,
+                  },
+                },
+              ],
             },
           ],
-        },
-      ],
-    });
+          config: { httpOptions: FAST_GEMINI_HTTP_OPTIONS },
+        }),
+      { preferredModel: process.env.GEMINI_MODEL }
+    );
 
     const text = (result.text || "").trim();
     if (!text) {
@@ -87,10 +98,12 @@ export async function POST(req: NextRequest) {
       page_count,
       chunk_count: 1,
       message: "Dokumen berhasil diproses.",
+      modelUsed,
     });
   } catch (err) {
     const message = err instanceof Error ? err.message : "Terjadi kesalahan saat ingest dokumen.";
-    const status = /GEMINI_API_KEY/.test(message) ? 500 : 500;
-    return jsonError(message, status);
+    const status = err instanceof GeminiFallbackError ? err.status : 500;
+    const modelUsed = err instanceof GeminiFallbackError ? err.modelUsed : undefined;
+    return jsonError(message, status, modelUsed ? { modelUsed } : undefined);
   }
 }
