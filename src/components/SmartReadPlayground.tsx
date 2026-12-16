@@ -9,6 +9,7 @@ import {
   FileText,
   FileUp,
   Loader2,
+  X,
 } from "lucide-react";
 import {
   checkBackendHealth,
@@ -45,6 +46,12 @@ const STYLE_OPTIONS: Array<{ value: CitationStyle; label: string; prefix: string
 const MAX_QUESTION_CHARS = 2000;
 const MAX_PDF_BYTES = 10 * 1024 * 1024;
 
+const PROCESSING_STAGES = [
+  "Membaca struktur dokumen...",
+  "Mengekstrak poin & referensi...",
+  "Menyusun ringkasan cerdas...",
+] as const;
+
 function uid(prefix: string) {
   return `${prefix}-${Math.random().toString(36).slice(2, 10)}`;
 }
@@ -77,9 +84,12 @@ export function SmartReadPlayground({ health, apiBaseUrl }: Props) {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [sending, setSending] = useState(false);
   const [statusText, setStatusText] = useState("");
+  const [cancelNotice, setCancelNotice] = useState("");
 
   const resultEndRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
+  const cancelNoticeTimerRef = useRef<number | null>(null);
 
   useEffect(() => { setLocalHealth(health); }, [health]);
   useEffect(() => {
@@ -87,6 +97,25 @@ export function SmartReadPlayground({ health, apiBaseUrl }: Props) {
       resultEndRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
     }
   }, [messages, statusText]);
+
+  // Rotate processing stage text gently while a request is running.
+  useEffect(() => {
+    if (!sending) return;
+    let idx = 0;
+    setStatusText(PROCESSING_STAGES[0]);
+    const t = window.setInterval(() => {
+      idx = (idx + 1) % PROCESSING_STAGES.length;
+      setStatusText(PROCESSING_STAGES[idx]);
+    }, 2200);
+    return () => window.clearInterval(t);
+  }, [sending]);
+
+  useEffect(() => {
+    return () => {
+      if (cancelNoticeTimerRef.current) window.clearTimeout(cancelNoticeTimerRef.current);
+      abortRef.current?.abort();
+    };
+  }, []);
 
   const activeStyle = useMemo(() => detectPrefixStyle(input) ?? citationStyle, [input, citationStyle]);
   const canChat = Boolean(sessionId) && !sending && input.trim().length > 0;
@@ -146,6 +175,17 @@ export function SmartReadPlayground({ health, apiBaseUrl }: Props) {
     setInput((opt?.prefix || "") + cleaned);
   };
 
+  const showCancelNotice = () => {
+    setCancelNotice("Pemrosesan dibatalkan");
+    if (cancelNoticeTimerRef.current) window.clearTimeout(cancelNoticeTimerRef.current);
+    cancelNoticeTimerRef.current = window.setTimeout(() => setCancelNotice(""), 2500);
+  };
+
+  const handleCancel = () => {
+    if (!sending) return;
+    abortRef.current?.abort();
+  };
+
   const handleSend = async () => {
     const trimmed = input.trim();
     if (!trimmed || !sessionId || sending) return;
@@ -157,55 +197,81 @@ export function SmartReadPlayground({ health, apiBaseUrl }: Props) {
 
     const styleForSend = detectPrefixStyle(trimmed) ?? citationStyle;
     const userMsg: ChatMessage = { id: uid("u"), role: "user", text: trimmed, citationStyle: styleForSend };
-    const asstId = uid("a");
-    const asstMsg: ChatMessage = { id: asstId, role: "assistant", text: "", isStreaming: true, citationStyle: styleForSend, sources: [] };
-    setMessages((prev) => [...prev, userMsg, asstMsg]);
-    setInput(styleForSend === "human" ? "/human " : styleForSend === "natural" ? "/natural " : "");
+    // Keep the question in the input so it can be re-run easily after cancel.
+    setMessages((prev) => [...prev, userMsg]);
     setSending(true);
-    setStatusText("Memvalidasi & membaca konteks dokumen...");
+    setStatusText(PROCESSING_STAGES[0]);
+    setCancelNotice("");
+    if (cancelNoticeTimerRef.current) {
+      window.clearTimeout(cancelNoticeTimerRef.current);
+      cancelNoticeTimerRef.current = null;
+    }
+
+    const controller = new AbortController();
+    abortRef.current = controller;
 
     let accumulated = "";
     let latestSources: CitationSource[] = [];
+    let latestStyle: CitationStyle = styleForSend;
+    let wasCancelled = false;
     try {
       await streamChat({
         message: trimmed,
         sessionId,
         citationStyle: styleForSend,
         baseUrl: apiBaseUrl,
-        onStatus: (s) => setStatusText(s),
+        signal: controller.signal,
+        onStatus: () => {
+          // Stage rotation drives the compact status UI (per UX requirement).
+        },
         onMeta: (meta) => {
-          if (meta.sources?.length) {
-            latestSources = meta.sources;
-            setMessages((prev) => prev.map((m) => (m.id === asstId ? { ...m, sources: meta.sources } : m)));
-          }
-          if (meta.citation_style) {
-            setMessages((prev) => prev.map((m) => (m.id === asstId ? { ...m, citationStyle: meta.citation_style } : m)));
-          }
+          if (meta.sources?.length) latestSources = meta.sources;
+          if (meta.citation_style) latestStyle = meta.citation_style;
         },
         onToken: (chunk) => {
           accumulated += chunk;
-          setMessages((prev) => prev.map((m) => (m.id === asstId ? { ...m, text: accumulated } : m)));
         },
         onFinal: (payload) => {
           const finalText = (payload.formatted_text_with_citations || payload.text || accumulated || "").trim();
           const finalSources = payload.sources?.length ? payload.sources : latestSources;
-          setMessages((prev) =>
-            prev.map((m) =>
-              m.id === asstId
-                ? { ...m, text: finalText, sources: finalSources, citationStyle: payload.citation_style || m.citationStyle, isStreaming: false }
-                : m
-            )
-          );
+          const finalStyle = payload.citation_style || latestStyle;
+          setMessages((prev) => [
+            ...prev,
+            {
+              id: uid("a"),
+              role: "assistant",
+              text: finalText,
+              isStreaming: false,
+              citationStyle: finalStyle,
+              sources: finalSources,
+            },
+          ]);
         },
         onError: (msg) => { throw new Error(msg); },
       });
     } catch (err) {
-      const msg = err instanceof Error ? err.message : "Gagal memproses permintaan.";
-      setMessages((prev) => prev.map((m) => (m.id === asstId ? { ...m, isStreaming: false, error: msg, text: m.text || "" } : m)));
+      const isAbort =
+        (err instanceof DOMException && err.name === "AbortError") ||
+        (err instanceof Error && err.name === "AbortError") ||
+        controller.signal.aborted;
+      if (isAbort) {
+        wasCancelled = true;
+        // Return to idle smoothly without an error card; keep question/file for retry.
+        showCancelNotice();
+      } else {
+        const msg = err instanceof Error ? err.message : "Gagal memproses permintaan.";
+        setMessages((prev) => [
+          ...prev,
+          { id: uid("a"), role: "assistant", text: accumulated, isStreaming: false, citationStyle: latestStyle, sources: latestSources, error: msg },
+        ]);
+      }
     } finally {
+      if (abortRef.current === controller) abortRef.current = null;
       setSending(false);
       setStatusText("");
-      setMessages((prev) => prev.map((m) => (m.id === asstId ? { ...m, isStreaming: false } : m)));
+      if (wasCancelled) {
+        // no-op: notice already shown
+      }
     }
   };
 
@@ -420,19 +486,19 @@ export function SmartReadPlayground({ health, apiBaseUrl }: Props) {
             ) : null}
           </div>
 
-          {/* Progress status */}
+          {/* Neutral cancel notice (kept near input for quick feedback) */}
           <AnimatePresence mode="wait">
-            {statusText ? (
+            {cancelNotice && !sending ? (
               <motion.div
-                key={statusText}
-                initial={{ opacity: 0, y: 8 }}
+                key="cancel-notice"
+                initial={{ opacity: 0, y: 6 }}
                 animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: 6 }}
-                transition={{ duration: 0.25, ease: "easeOut" }}
-                className="flex items-center gap-2 rounded-2xl border border-[#16A6B6]/25 bg-[#16A6B6]/10 px-3 py-2.5 text-[12px] font-medium text-[#D9F8F2]"
+                exit={{ opacity: 0, y: 4 }}
+                transition={{ duration: 0.22, ease: "easeOut" }}
+                className="inline-flex w-fit items-center gap-2 rounded-full border border-[#E5FFF5]/15 bg-[#E5FFF5]/[0.05] px-3 py-1.5 text-[11px] font-medium text-[#DDF7F2]/85"
               >
-                <Loader2 className="h-3.5 w-3.5 animate-spin text-[#73D9C2]" />
-                <span>{statusText}</span>
+                <span className="h-1.5 w-1.5 rounded-full bg-[#DDF7F2]/60" />
+                <span>{cancelNotice}</span>
               </motion.div>
             ) : null}
           </AnimatePresence>
@@ -451,18 +517,111 @@ export function SmartReadPlayground({ health, apiBaseUrl }: Props) {
           ) : null}
         </div>
 
-        {messages.length === 0 ? (
-          <div className="rounded-3xl border border-[#E5FFF5]/15 bg-[#071A3D]/35 px-5 py-8 text-center backdrop-blur-md">
-            <p className="text-sm font-medium text-[#E5FFF5]">Belum ada hasil.</p>
-            <p className="mt-2 text-sm font-normal leading-relaxed text-[#DDF7F2]/68">
-              Hasil sintesis dan kartu sumber akan muncul di sini.
-            </p>
-          </div>
-        ) : null}
+        <AnimatePresence mode="wait" initial={false}>
+          {sending ? (
+            <motion.div
+              key="processing-placeholder"
+              initial={{ opacity: 0, y: 8, scale: 0.985 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 6, scale: 0.985 }}
+              transition={{ duration: 0.25, ease: "easeOut" }}
+              className="rounded-3xl border border-[#16A6B6]/25 bg-[#071A3D]/45 px-4 py-4 backdrop-blur-md sm:px-5"
+              role="status"
+              aria-live="polite"
+            >
+              <div className="flex items-center gap-3">
+                {/* Breathing glow orb */}
+                <div className="relative flex h-10 w-10 shrink-0 items-center justify-center">
+                  <motion.span
+                    className="absolute inset-0 rounded-full bg-[#16A6B6]/25 blur-md"
+                    animate={{ scale: [1, 1.35, 1], opacity: [0.4, 0.9, 0.4] }}
+                    transition={{ duration: 1.8, repeat: Infinity, ease: "easeInOut" }}
+                  />
+                  <motion.span
+                    className="absolute inset-[6px] rounded-full bg-gradient-to-br from-[#16A6B6]/75 to-[#73D9C2]/75"
+                    animate={{ scale: [0.96, 1.05, 0.96], opacity: [0.85, 1, 0.85] }}
+                    transition={{ duration: 1.8, repeat: Infinity, ease: "easeInOut" }}
+                  />
+                  <span className="relative h-2 w-2 rounded-full bg-[#E5FFF5]/90 shadow-[0_0_10px_rgba(229,255,245,0.9)]" />
+                </div>
 
-        <div className="space-y-4">
-          <AnimatePresence initial={false}>
-            {messages.map((msg) => (
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <p className="text-sm font-medium text-[#E5FFF5]">Memproses dokumen</p>
+                    {uploadedName ? (
+                      <span className="inline-flex max-w-[240px] items-center gap-1.5 rounded-full border border-[#E5FFF5]/20 bg-[#E5FFF5]/[0.05] px-2.5 py-0.5 text-[10px] font-medium text-[#DDF7F2]/90">
+                        <FileText className="h-3 w-3 shrink-0 text-[#73D9C2]" />
+                        <span className="truncate">{uploadedName}</span>
+                      </span>
+                    ) : null}
+                    <span className="inline-flex items-center rounded-full border border-[#73D9C2]/30 bg-[#73D9C2]/10 px-2.5 py-0.5 text-[10px] font-medium text-[#BFF7EA]">
+                      {activeStyle === "default" ? "default" : `/${activeStyle}`}
+                    </span>
+                  </div>
+
+                  <div className="mt-1 min-h-[18px]">
+                    <AnimatePresence mode="wait" initial={false}>
+                      <motion.p
+                        key={`ph-${statusText}`}
+                        initial={{ opacity: 0, y: 4 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={{ opacity: 0, y: -4 }}
+                        transition={{ duration: 0.22, ease: "easeOut" }}
+                        className="text-[12px] font-normal text-[#DDF7F2]/75"
+                      >
+                        {statusText || "Menyiapkan..."}
+                      </motion.p>
+                    </AnimatePresence>
+                  </div>
+
+                  {/* Shimmer progress bar */}
+                  <div className="mt-2.5 h-1 overflow-hidden rounded-full bg-[#E5FFF5]/10">
+                    <motion.div
+                      className="h-full w-1/3 rounded-full bg-gradient-to-r from-transparent via-[#73D9C2]/80 to-transparent"
+                      animate={{ x: ["-120%", "320%"] }}
+                      transition={{ duration: 1.6, repeat: Infinity, ease: "easeInOut" }}
+                    />
+                  </div>
+                </div>
+
+                <motion.button
+                  type="button"
+                  whileTap={{ scale: 0.98 }}
+                  onClick={handleCancel}
+                  className="focus-ring inline-flex shrink-0 items-center gap-1.5 self-start rounded-full border border-rose-200/30 bg-rose-300/10 px-3.5 py-2 text-[11px] font-medium text-rose-50 transition-colors hover:bg-rose-300/15 hover:border-rose-200/45"
+                  aria-label="Batalkan pemrosesan"
+                  title="Batalkan pemrosesan"
+                >
+                  <X className="h-3.5 w-3.5" />
+                  <span>Batal</span>
+                </motion.button>
+              </div>
+            </motion.div>
+          ) : messages.length === 0 ? (
+            <motion.div
+              key="empty-state"
+              initial={{ opacity: 0, y: 6 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: 4 }}
+              transition={{ duration: 0.22, ease: "easeOut" }}
+              className="rounded-3xl border border-[#E5FFF5]/15 bg-[#071A3D]/35 px-5 py-8 text-center backdrop-blur-md"
+            >
+              <p className="text-sm font-medium text-[#E5FFF5]">Belum ada hasil.</p>
+              <p className="mt-2 text-sm font-normal leading-relaxed text-[#DDF7F2]/68">
+                Hasil sintesis dan kartu sumber akan muncul di sini.
+              </p>
+            </motion.div>
+          ) : (
+            <motion.div
+              key="results-list"
+              initial={{ opacity: 0, y: 6 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: 4 }}
+              transition={{ duration: 0.22, ease: "easeOut" }}
+              className="space-y-4"
+            >
+              <AnimatePresence initial={false}>
+                {messages.map((msg) => (
               <motion.div
                 key={msg.id}
                 initial={{ opacity: 0, y: 8 }}
@@ -494,8 +653,10 @@ export function SmartReadPlayground({ health, apiBaseUrl }: Props) {
               </motion.div>
             ))}
           </AnimatePresence>
-          <div ref={resultEndRef} />
-        </div>
+              <div ref={resultEndRef} />
+            </motion.div>
+          )}
+        </AnimatePresence>
       </div>
     </motion.section>
   );

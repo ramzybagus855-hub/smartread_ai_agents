@@ -175,6 +175,7 @@ export async function streamChat(params: {
   sessionId: string;
   citationStyle: CitationStyle;
   baseUrl?: string;
+  signal?: AbortSignal;
   onStatus?: (status: string) => void;
   onMeta?: (meta: ChatMetaEvent) => void;
   onToken?: (chunk: string) => void;
@@ -191,6 +192,7 @@ export async function streamChat(params: {
       citation_style: params.citationStyle,
       stream: true,
     }),
+    signal: params.signal,
   });
 
   if (!res.ok) {
@@ -204,29 +206,37 @@ export async function streamChat(params: {
   let buffer = "";
   let finalSeen = false;
 
-  while (true) {
-    const { value, done } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-    const parts = buffer.split(/\n\n/);
-    buffer = parts.pop() ?? "";
-    for (const part of parts) {
-      const parsed = parseSseBlock(part);
-      if (!parsed) continue;
-      const { event, data } = parsed;
-      if (event === "status" && typeof data.status === "string") params.onStatus?.(data.status);
-      else if (event === "meta") params.onMeta?.(toMetaEvent(data));
-      else if (event === "token" && typeof data.chunk === "string") params.onToken?.(data.chunk);
-      else if (event === "final") {
-        finalSeen = true;
-        params.onFinal?.(toFinalEvent(data));
-      } else if (event === "error") {
-        throw new Error(typeof data.error === "string" ? data.error : "Terjadi kesalahan pada backend.");
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const parts = buffer.split(/\n\n/);
+      buffer = parts.pop() ?? "";
+      for (const part of parts) {
+        const parsed = parseSseBlock(part);
+        if (!parsed) continue;
+        const { event, data } = parsed;
+        if (event === "status" && typeof data.status === "string") params.onStatus?.(data.status);
+        else if (event === "meta") params.onMeta?.(toMetaEvent(data));
+        else if (event === "token" && typeof data.chunk === "string") params.onToken?.(data.chunk);
+        else if (event === "final") {
+          finalSeen = true;
+          params.onFinal?.(toFinalEvent(data));
+        } else if (event === "error") {
+          throw new Error(typeof data.error === "string" ? data.error : "Terjadi kesalahan pada backend.");
+        }
       }
     }
-  }
 
-  if (!finalSeen) {
-    params.onFinal?.({});
+    if (!finalSeen) {
+      params.onFinal?.({});
+    }
+  } catch (err) {
+    // Ensure the underlying stream is closed when aborted or on unexpected errors.
+    if (params.signal?.aborted) {
+      try { await reader.cancel(); } catch { /* noop */ }
+    }
+    throw err;
   }
 }
