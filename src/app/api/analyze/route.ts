@@ -30,7 +30,7 @@ export async function POST(req: NextRequest) {
     return jsonError(err instanceof Error ? err.message : "GEMINI_API_KEY belum dikonfigurasi.", 500);
   }
 
-  const model = process.env.GEMINI_MODEL || "gemini-2.0-flash";
+  const model = process.env.GEMINI_MODEL || "gemini-3.8-flash";
   const docText = doc.text.length > 120_000 ? doc.text.slice(0, 120_000) + "\n\n[Dokumen dipotong]" : doc.text;
   const prompt = [
     "Kamu adalah SmartRead. Jawab hanya berdasarkan dokumen.",

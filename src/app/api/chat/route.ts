@@ -65,7 +65,7 @@ export async function POST(req: NextRequest) {
     return jsonError(msg, 500);
   }
 
-  const model = process.env.GEMINI_MODEL || "gemini-2.0-flash";
+  const model = process.env.GEMINI_MODEL || "gemini-3.8-flash";
 
   if (!stream) {
     try {
