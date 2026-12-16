@@ -81,21 +81,26 @@ function asSources(value: unknown): CitationSource[] | undefined {
 }
 
 export async function checkBackendHealth(baseUrl?: string): Promise<BackendHealthStatus> {
-  const apiBase = normalizeBaseUrl(baseUrl);
+  // Selalu cek health endpoint internal Next.js (relative path) agar status
+  // tetap "Online" di Vercel tanpa bergantung pada NEXT_PUBLIC_API_URL.
+  void baseUrl;
+  const apiBase = "/api";
   try {
-    const res = await fetch(`${apiBase}/health`, { cache: "no-store" });
+    const res = await fetch("/api/health", { cache: "no-store" });
     if (!res.ok) {
       return { connected: false, baseUrl: apiBase, error: `HTTP ${res.status}` };
     }
     const data = asRecord(await res.json());
+    const ok = data.ok === true || data.status === "healthy" || data.connected === true;
     return {
-      connected: true,
+      connected: ok,
       baseUrl: apiBase,
       model: typeof data.model === "string" ? data.model : undefined,
       service: typeof data.service === "string" ? data.service : undefined,
       citationStyles: Array.isArray(data.supported_citation_styles)
         ? data.supported_citation_styles.filter((x): x is string => typeof x === "string")
         : undefined,
+      error: ok ? undefined : "Respons health tidak valid.",
     };
   } catch (err) {
     return {
