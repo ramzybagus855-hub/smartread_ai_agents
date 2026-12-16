@@ -6,9 +6,12 @@ import {
   AlertCircle,
   ArrowUp,
   CheckCircle2,
+  Clock3,
   FileText,
   FileUp,
+  History,
   Loader2,
+  Trash2,
   X,
 } from "lucide-react";
 import {
@@ -21,6 +24,14 @@ import {
   type CitationStyle,
 } from "@/lib/backend-client";
 import { StructuredResponseCard } from "./StructuredResponseCard";
+import { ResultModal } from "./ResultModal";
+import {
+  addHistoryItem,
+  clearHistory,
+  loadHistory,
+  removeHistoryItem,
+  type HistoryItem,
+} from "@/lib/history";
 
 interface ChatMessage {
   id: string;
@@ -90,12 +101,29 @@ export function SmartReadPlayground({ health, apiBaseUrl }: Props) {
   const [statusText, setStatusText] = useState("");
   const [cancelNotice, setCancelNotice] = useState("");
 
+  // History + modal
+  const [history, setHistory] = useState<HistoryItem[]>([]);
+  const [showHistory, setShowHistory] = useState(false);
+  const [modalOpen, setModalOpen] = useState(false);
+  const [modalData, setModalData] = useState<{
+    filename: string;
+    timestamp: number | null;
+    text: string;
+    citationStyle: CitationStyle;
+    sources: CitationSource[];
+    error?: string;
+  } | null>(null);
+
   const resultEndRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const cancelNoticeTimerRef = useRef<number | null>(null);
 
   useEffect(() => { setLocalHealth(health); }, [health]);
+  useEffect(() => {
+    // load history once
+    setHistory(loadHistory());
+  }, []);
   useEffect(() => {
     if (messages.length > 0 || statusText) {
       resultEndRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
@@ -240,17 +268,34 @@ export function SmartReadPlayground({ health, apiBaseUrl }: Props) {
           const finalText = (payload.formatted_text_with_citations || payload.text || accumulated || "").trim();
           const finalSources = payload.sources?.length ? payload.sources : latestSources;
           const finalStyle = payload.citation_style || latestStyle;
-          setMessages((prev) => [
-            ...prev,
-            {
-              id: uid("a"),
-              role: "assistant",
+          const assistantMsg: ChatMessage = {
+            id: uid("a"),
+            role: "assistant",
+            text: finalText,
+            isStreaming: false,
+            citationStyle: finalStyle,
+            sources: finalSources,
+          };
+          setMessages((prev) => [...prev, assistantMsg]);
+
+          // Save history + open modal
+          if (finalText) {
+            const next = addHistoryItem({
+              filename: uploadedName || "Dokumen",
+              question: trimmed,
+              resultText: finalText,
+              citationStyle: finalStyle,
+            });
+            setHistory(next);
+            setModalData({
+              filename: uploadedName || "Dokumen",
+              timestamp: Date.now(),
               text: finalText,
-              isStreaming: false,
               citationStyle: finalStyle,
               sources: finalSources,
-            },
-          ]);
+            });
+            setModalOpen(true);
+          }
         },
         onError: (msg) => { throw new Error(msg); },
       });
@@ -570,6 +615,103 @@ export function SmartReadPlayground({ health, apiBaseUrl }: Props) {
       </div>
 
       {/* Hasil Baca & Referensi */}
+      {/* History panel */}
+      <div className="glass-panel rounded-[28px] overflow-hidden">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 px-4 py-4 sm:px-6">
+          <div className="space-y-1">
+            <p className="text-[11px] font-medium tracking-[0.16em] text-[#73D9C2] uppercase tabular-meta">Riwayat Analisis</p>
+            <p className="text-[13px] leading-[1.7] text-[#DDF7F2]/62">Simpan otomatis (maks 20). Klik item untuk buka hasil di pop-up.</p>
+          </div>
+          <div className="flex items-center gap-2">
+            {history.length > 0 ? (
+              <motion.button
+                type="button"
+                whileTap={{ scale: 0.97 }}
+                whileHover={{ y: -1 }}
+                transition={SPRING}
+                onClick={() => {
+                  const next = clearHistory();
+                  setHistory(next);
+                }}
+                className="btn-sheen focus-ring inline-flex items-center gap-2 rounded-full border border-rose-200/25 bg-rose-300/[0.08] px-3.5 py-2 text-[12px] font-medium text-rose-50 hover:bg-rose-300/[0.14]"
+              >
+                <Trash2 className="h-4 w-4" />
+                <span>Hapus Semua</span>
+              </motion.button>
+            ) : null}
+            <motion.button
+              type="button"
+              whileTap={{ scale: 0.97 }}
+              whileHover={{ y: -1 }}
+              transition={SPRING}
+              onClick={() => setShowHistory((v) => !v)}
+              className="btn-sheen focus-ring inline-flex items-center gap-2 rounded-full border border-white/18 bg-white/[0.05] px-3.5 py-2 text-[12px] font-medium text-[#E5FFF5] hover:bg-white/[0.10]"
+            >
+              <History className="h-4 w-4 text-[#73D9C2]" />
+              <span>{showHistory ? "Sembunyikan" : "Tampilkan"}</span>
+            </motion.button>
+          </div>
+        </div>
+
+        <AnimatePresence initial={false}>
+          {showHistory ? (
+            <motion.div
+              initial={{ opacity: 0, height: 0 }}
+              animate={{ opacity: 1, height: "auto" }}
+              exit={{ opacity: 0, height: 0 }}
+              transition={{ duration: 0.25, ease: [0.22, 1, 0.36, 1] }}
+              className="px-4 py-4 sm:px-6"
+            >
+              {history.length === 0 ? (
+                <p className="text-[13px] text-[#DDF7F2]/60">Belum ada riwayat. Jalankan analisis untuk menyimpannya otomatis.</p>
+              ) : (
+                <div className="space-y-2">
+                  {history.map((h) => (
+                    <div
+                      key={h.id}
+                      className="flex flex-col gap-3 rounded-2xl border border-white/12 bg-white/[0.03] px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setModalData({
+                            filename: h.filename,
+                            timestamp: h.timestamp,
+                            text: h.resultText,
+                            citationStyle: h.citationStyle,
+                            sources: [],
+                          });
+                          setModalOpen(true);
+                        }}
+                        className="focus-ring text-left"
+                      >
+                        <p className="text-sm font-medium text-[#E5FFF5]">{h.filename}</p>
+                        <p className="mt-1 line-clamp-2 text-[12px] leading-relaxed text-[#DDF7F2]/70">{h.question || "(tanpa pertanyaan)"}</p>
+                        <p className="mt-2 inline-flex items-center gap-1.5 text-[11px] text-[#DDF7F2]/55 tabular-meta">
+                          <Clock3 className="h-3.5 w-3.5" />
+                          {new Date(h.timestamp).toLocaleString("id-ID")}
+                        </p>
+                      </button>
+                      <motion.button
+                        type="button"
+                        whileTap={{ scale: 0.97 }}
+                        whileHover={{ y: -1 }}
+                        transition={SPRING}
+                        onClick={() => setHistory(removeHistoryItem(h.id))}
+                        className="focus-ring inline-flex w-fit items-center gap-2 rounded-full border border-rose-200/25 bg-rose-300/[0.08] px-3 py-1.5 text-[11px] font-medium text-rose-50 hover:bg-rose-300/[0.14]"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        Hapus
+                      </motion.button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </motion.div>
+          ) : null}
+        </AnimatePresence>
+      </div>
+
       <div className="space-y-4">
         <div className="flex items-end justify-between gap-3">
           <div className="space-y-1">
@@ -726,6 +868,17 @@ export function SmartReadPlayground({ health, apiBaseUrl }: Props) {
           )}
         </AnimatePresence>
       </div>
+
+      <ResultModal
+        open={modalOpen}
+        onClose={() => setModalOpen(false)}
+        filename={modalData?.filename}
+        timestamp={modalData?.timestamp ?? null}
+        text={modalData?.text || ""}
+        citationStyle={modalData?.citationStyle}
+        sources={modalData?.sources || []}
+        error={modalData?.error}
+      />
     </motion.section>
   );
 }
