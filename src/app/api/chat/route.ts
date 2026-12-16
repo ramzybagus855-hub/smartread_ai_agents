@@ -97,8 +97,11 @@ export async function POST(req: NextRequest) {
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Gagal memproses permintaan.";
       const status = err instanceof GeminiFallbackError ? err.status : 500;
-      const modelUsed = err instanceof GeminiFallbackError ? err.modelUsed : undefined;
-      return jsonError(msg, status, modelUsed ? { modelUsed } : undefined);
+      const details =
+        err instanceof GeminiFallbackError
+          ? { modelUsed: err.modelUsed, errors: err.errors }
+          : undefined;
+      return jsonError(msg, status, details);
     }
   }
 
@@ -150,8 +153,11 @@ export async function POST(req: NextRequest) {
         });
       } catch (err) {
         const msg = err instanceof Error ? err.message : "Gagal memproses permintaan.";
-        const modelUsed = err instanceof GeminiFallbackError ? err.modelUsed : undefined;
-        send("error", { error: msg, ...(modelUsed ? { modelUsed } : {}) });
+        if (err instanceof GeminiFallbackError) {
+          send("error", { error: msg, modelUsed: err.modelUsed, errors: err.errors });
+        } else {
+          send("error", { error: msg });
+        }
       } finally {
         controller.close();
       }

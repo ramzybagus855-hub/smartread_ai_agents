@@ -103,7 +103,10 @@ export async function POST(req: NextRequest) {
   } catch (err) {
     const message = err instanceof Error ? err.message : "Terjadi kesalahan saat ingest dokumen.";
     const status = err instanceof GeminiFallbackError ? err.status : 500;
-    const modelUsed = err instanceof GeminiFallbackError ? err.modelUsed : undefined;
-    return jsonError(message, status, modelUsed ? { modelUsed } : undefined);
+    const details =
+      err instanceof GeminiFallbackError
+        ? { modelUsed: err.modelUsed, errors: err.errors }
+        : undefined;
+    return jsonError(message, status, details);
   }
 }

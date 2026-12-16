@@ -47,20 +47,19 @@ export function normalizeCitationStyle(value: unknown): CitationStyle {
 }
 
 /**
- * Urutan model cadangan Gemini. Model pertama yang sedang sibuk/gagal akan
- * diganti otomatis oleh model berikutnya dalam daftar ini.
+ * Daftar model yang dicoba berurutan. Setiap kegagalan dicatat lengkap agar
+ * penyebabnya (quota/model tidak ada/kunci invalid/server sibuk) bisa dilihat.
  */
 export const GEMINI_FALLBACK_MODELS = [
   "gemini-3.8-flash",
-  "gemini-3.8-flash-lite",
+  "gemini-3-flash-preview",
   "gemini-2.5-flash",
-  "gemini-2.5-flash-lite",
+  "gemini-2.5-pro",
 ] as const;
 
 /**
  * Matikan retry internal SDK (default 5x dengan backoff) karena itu bisa
- * memakan waktu lama dan memicu timeout di serverless. Fallback/model hopping
- * ditangani oleh `generateWithFallback` di bawah.
+ * memakan waktu lama dan memicu timeout di serverless.
  */
 export const FAST_GEMINI_HTTP_OPTIONS = { retryOptions: { attempts: 1 } };
 
@@ -68,21 +67,54 @@ const RETRYABLE_STATUSES = new Set([404, 429, 503]);
 const MAX_FALLBACK_DELAY_MS = 500;
 const DEFAULT_FALLBACK_DELAY_MS = 150;
 
-/** Error awal yang dilempar helper saat tidak ada satu pun model yang bisa dipakai. */
+const STATUS_TEXT_BY_CODE: Record<number, string> = {
+  400: "INVALID_ARGUMENT",
+  401: "UNAUTHENTICATED",
+  403: "PERMISSION_DENIED",
+  404: "NOT_FOUND",
+  429: "RESOURCE_EXHAUSTED",
+  500: "INTERNAL",
+  502: "BAD_GATEWAY",
+  503: "UNAVAILABLE",
+  504: "DEADLINE_EXCEEDED",
+};
+
+/** Rincian kegagalan satu model, diambil apa adanya dari Gemini SDK. */
+export type GeminiAttemptError = {
+  model: string;
+  /** Kode HTTP dari ApiError (null jika error bukan berasal dari HTTP). */
+  status: number | null;
+  /** Status Gemini SDK, mis. RESOURCE_EXHAUSTED / NOT_FOUND / UNAVAILABLE. */
+  statusText: string | null;
+  /** Pesan error yang sudah dirapikan (diambil dari payload error SDK). */
+  message: string;
+  /** Pesan error asli apa adanya dari SDK (biasanya JSON). */
+  raw: string;
+};
+
+/** Error yang dilempar helper jika semua model gagal. Bisa dibaca client. */
 export class GeminiFallbackError extends Error {
   readonly status: number;
   readonly modelsTried: string[];
+  readonly errors: GeminiAttemptError[];
   readonly modelUsed?: string;
   readonly retryable: boolean;
 
   constructor(
     message: string,
-    info: { status: number; modelsTried: string[]; modelUsed?: string; retryable: boolean }
+    info: {
+      status: number;
+      modelsTried: string[];
+      errors: GeminiAttemptError[];
+      modelUsed?: string;
+      retryable: boolean;
+    }
   ) {
     super(message);
     this.name = "GeminiFallbackError";
     this.status = info.status;
     this.modelsTried = info.modelsTried;
+    this.errors = info.errors;
     this.modelUsed = info.modelUsed;
     this.retryable = info.retryable;
   }
@@ -107,65 +139,67 @@ function parseStatus(value: unknown): number | undefined {
   return undefined;
 }
 
-/** Ambil status HTTP dari ApiError/@google/genai maupun error standar. */
-function getGeminiStatus(err: unknown, depth = 0): number | undefined {
-  const rec = asRecord(err);
-  if (!rec || depth > 2) return undefined;
-
-  const direct = parseStatus(rec.status) ?? parseStatus(rec.code);
-  if (direct) return direct;
-
-  if (typeof rec.message === "string") {
-    const parsed = safeJsonParse(rec.message);
-    if (parsed && typeof parsed === "object") {
-      const root = parsed as Record<string, unknown>;
-      const inner = asRecord(root.error);
-      const nested =
-        (inner && (parseStatus(inner.code) ?? parseStatus(inner.status))) ??
-        parseStatus(root.code) ??
-        parseStatus(root.status);
-      if (nested) return nested;
-    }
-    // Format umum: "[503 UNAVAILABLE] ...", "status: 429", "code 404", dll.
-    const match = rec.message.match(/\b(?:status|code|http)\D{0,24}?(\d{3})\b/i);
-    if (match) return Number(match[1]);
-  }
-
-  return getGeminiStatus(rec.cause, depth + 1);
+function isStatusText(value: unknown): value is string {
+  return typeof value === "string" && value.trim().length > 0 && !/^\d+$/.test(value.trim());
 }
 
-function getCleanGeminiMessage(err: unknown): string {
+/** Ekstrak status + pesan asli dari ApiError/@google/genai maupun error standar. */
+function describeGeminiError(err: unknown): Omit<GeminiAttemptError, "model"> {
   const rec = asRecord(err);
-  if (!rec || typeof rec.message !== "string" || !rec.message.trim()) {
-    return "Terjadi kesalahan saat memanggil Gemini.";
-  }
-  const raw = rec.message.trim();
+  const raw =
+    rec && typeof rec.message === "string" && rec.message.trim()
+      ? rec.message.trim()
+      : typeof err === "string" && err.trim()
+      ? err.trim()
+      : "Error tanpa pesan dari Gemini SDK.";
+
+  let status: number | null = null;
+  let statusText: string | null = null;
+  let message = raw.replace(/^\[GoogleGenerativeAI Error\]:\s*/i, "");
+
   const parsed = safeJsonParse(raw);
   if (parsed && typeof parsed === "object") {
-    const inner = asRecord((parsed as Record<string, unknown>).error);
-    if (inner && typeof inner.message === "string" && inner.message.trim()) {
-      return inner.message.trim();
+    const root = parsed as Record<string, unknown>;
+    const inner = asRecord(root.error) ?? root;
+    status = parseStatus(inner.code) ?? parseStatus(inner.status) ?? null;
+    if (isStatusText(inner.status)) statusText = inner.status.trim().toUpperCase();
+    if (typeof inner.message === "string" && inner.message.trim()) {
+      message = inner.message.trim();
     }
   }
-  return raw.replace(/^\[GoogleGenerativeAI Error\]:\s*/i, "");
+
+  if (rec) {
+    status = parseStatus(rec.status) ?? parseStatus(rec.code) ?? status;
+    if (!statusText) {
+      for (const candidate of [rec.status, rec.code]) {
+        if (isStatusText(candidate)) {
+          statusText = candidate.trim().toUpperCase();
+          break;
+        }
+      }
+    }
+  }
+
+  if (status === null) {
+    // Format umum: "[503 UNAVAILABLE] ...", "status: 429", "code 404", dll.
+    const match = raw.match(/\b(?:status|code|http)\D{0,24}?(\d{3})\b/i);
+    if (match) status = Number(match[1]);
+  }
+  if (!statusText) {
+    const match = raw.match(/\b(?:status|reason)\D{0,12}?:\s*([A-Za-z][A-Z0-9_]{3,})/);
+    statusText = match ? match[1].toUpperCase() : status !== null ? STATUS_TEXT_BY_CODE[status] ?? null : null;
+  }
+
+  return { status, statusText, message, raw };
 }
 
-const BUSY_MESSAGE =
-  "Semua model Gemini sedang sibuk atau tidak tersedia. Silakan coba lagi beberapa saat.";
+const ALL_MODELS_FAILED_MESSAGE =
+  "Semua model Gemini gagal. Lihat detail error per model pada field 'errors'.";
 
 /**
- * Jalankan pemanggilan Gemini dengan fallback otomatis ke model cadangan.
- *
- * `call` akan dipanggil ulang dengan nama model berbeda. Gunakan helper ini
- * untuk `generateContent` maupun `generateContentStream`, misalnya:
- *
- * const { result, modelUsed } = await generateWithFallback(
- *   (model) => ai.models.generateContent({ model, contents: prompt }),
- *   { preferredModel: process.env.GEMINI_MODEL }
- * );
- *
- * Status 503/429/404 memicu model berikutnya; status lain langsung dilempar
- * sebagai error agar tidak menyembunyikan masalah konfigurasi/request.
+ * Jalankan pemanggilan Gemini ke semua model secara berurutan sampai ada yang
+ * berhasil. Setiap kegagalan disimpan di `errors`; jika semuanya gagal, error
+ * dilempar dengan rincian tersebut dan HTTP status 502/503.
  */
 export async function generateWithFallback<T>(
   call: (model: string) => Promise<T>,
@@ -185,6 +219,7 @@ export async function generateWithFallback<T>(
     MAX_FALLBACK_DELAY_MS
   );
   const tried: string[] = [];
+  const errors: GeminiAttemptError[] = [];
 
   for (let i = 0; i < models.length; i++) {
     const model = models[i];
@@ -194,33 +229,22 @@ export async function generateWithFallback<T>(
       const result = await call(model);
       return { result, modelUsed: model };
     } catch (err) {
-      const status = getGeminiStatus(err);
-      const retryable = status !== undefined && RETRYABLE_STATUSES.has(status);
-      const hasNext = i < models.length - 1;
-
-      if (!hasNext || !retryable) {
-        throw new GeminiFallbackError(
-          retryable ? BUSY_MESSAGE : getCleanGeminiMessage(err),
-          {
-            status: retryable ? 503 : status ?? 500,
-            modelsTried: tried,
-            modelUsed: model,
-            retryable,
-          }
-        );
-      }
-
-      if (delayMs > 0) {
+      errors.push({ model, ...describeGeminiError(err) });
+      if (delayMs > 0 && i < models.length - 1) {
         await new Promise<void>((resolve) => setTimeout(resolve, delayMs));
       }
     }
   }
 
-  // Guard: daftar model tidak mungkin kosong, tapi jaga-jaga agar TS puas.
-  throw new GeminiFallbackError(BUSY_MESSAGE, {
-    status: 503,
+  const allBusy =
+    errors.length > 0 &&
+    errors.every((e) => e.status !== null && RETRYABLE_STATUSES.has(e.status));
+
+  throw new GeminiFallbackError(ALL_MODELS_FAILED_MESSAGE, {
+    status: allBusy ? 503 : 502,
     modelsTried: tried,
+    errors,
     modelUsed: tried[tried.length - 1],
-    retryable: true,
+    retryable: allBusy,
   });
 }
