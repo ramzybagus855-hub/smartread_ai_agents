@@ -50,10 +50,10 @@ export function normalizeCitationStyle(value: unknown): CitationStyle {
   return value === "human" || value === "natural" || value === "default" ? value : "default";
 }
 
-/** Urutan model fallback (stabil/umum tersedia). */
+/** Urutan model fallback (diminta terbaru). */
 export const GEMINI_FALLBACK_MODELS = [
-  "gemini-2.5-flash",
-  "gemini-2.0-flash",
+  "gemini-3.8-flash",
+  "gemini-3.5-flash-lite",
 ] as const;
 
 /** Matikan retry internal SDK agar kontrol retry ada di kita. */
