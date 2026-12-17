@@ -23,6 +23,7 @@ import {
   type CitationStyle,
 } from "@/lib/backend-client";
 import { ResultModal } from "./ResultModal";
+import { AnalysisResultView } from "./AnalysisResultView";
 import {
   addHistoryItem,
   clearHistory,
@@ -49,6 +50,17 @@ const DEFAULT_PROMPT = "Analisis dokumen ini secara menyeluruh. Buat ringkasan e
 
 const SPRING = { type: "spring" as const, stiffness: 380, damping: 32, mass: 0.8 };
 const SPRING_SOFT = { type: "spring" as const, stiffness: 320, damping: 28, mass: 0.8 };
+
+type ActiveResult = {
+  fileName: string;
+  timestamp: number | null;
+  text: string;
+  modelUsed?: string;
+  citationStyle: CitationStyle;
+  prompt?: string;
+  /** Stable identity for the current result (used to reset accordion). */
+  key: string;
+};
 
 function detectPrefixStyle(text: string): CitationStyle | null {
   const t = text.trimStart().toLowerCase();
@@ -94,23 +106,28 @@ export function SmartReadPlayground({ health, apiBaseUrl }: Props) {
   const [showHistory, setShowHistory] = useState(true);
 
   const [modalOpen, setModalOpen] = useState(false);
-  const [modalData, setModalData] = useState<{
-    fileName: string;
-    timestamp: number | null;
-    text: string;
-    modelUsed?: string;
-    citationStyle: CitationStyle;
-    prompt?: string;
-  } | null>(null);
+  const [activeResult, setActiveResult] = useState<ActiveResult | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const abortRef = useRef<AbortController | null>(null);
+  const resultSectionRef = useRef<HTMLDivElement | null>(null);
+  const pendingScrollRef = useRef(false);
 
   useEffect(() => { setLocalHealth(health); }, [health]);
   useEffect(() => { setHistory(loadHistory()); }, []);
   useEffect(() => {
     return () => { abortRef.current?.abort(); };
   }, []);
+
+  // When an active result is set/changed and a scroll was requested, scroll smoothly to it.
+  useEffect(() => {
+    if (!pendingScrollRef.current || !activeResult) return;
+    pendingScrollRef.current = false;
+    // Wait a frame so the section is laid out.
+    requestAnimationFrame(() => {
+      resultSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    });
+  }, [activeResult]);
 
   const activeStyle = useMemo(() => detectPrefixStyle(prompt) ?? citationStyle, [prompt, citationStyle]);
   const activeStyleMeta = STYLE_OPTIONS.find((o) => o.value === activeStyle) ?? STYLE_OPTIONS[0];
@@ -165,6 +182,13 @@ export function SmartReadPlayground({ health, apiBaseUrl }: Props) {
     const cleaned = prompt.replace(/^\/(human|natural)\s*/i, "");
     const opt = STYLE_OPTIONS.find((o) => o.value === style);
     setPrompt((opt?.prefix || "") + cleaned);
+  };
+
+  const showResult = (data: Omit<ActiveResult, "key"> & { key?: string }, opts?: { scroll?: boolean; openModal?: boolean }) => {
+    const key = data.key || `${data.timestamp ?? Date.now()}-${data.fileName}-${(data.text || "").slice(0, 24)}`;
+    setActiveResult({ ...data, key });
+    if (opts?.openModal) setModalOpen(true);
+    if (opts?.scroll) pendingScrollRef.current = true;
   };
 
   const handleAnalyze = async () => {
@@ -237,16 +261,19 @@ export function SmartReadPlayground({ health, apiBaseUrl }: Props) {
         timestamp: ts,
       });
       setHistory(next);
-      setModalData({
-        fileName,
-        timestamp: ts,
-        text: finalText,
-        modelUsed: result.modelUsed,
-        citationStyle: styleForSend,
-        prompt: trimmedPrompt,
-      });
-      setModalOpen(true);
-      setNotice("Analisis selesai. Hasil dibuka di pop-up.");
+      showResult(
+        {
+          key: `${ts}-${fileName}`,
+          fileName,
+          timestamp: ts,
+          text: finalText,
+          modelUsed: result.modelUsed,
+          citationStyle: styleForSend,
+          prompt: trimmedPrompt,
+        },
+        { scroll: true, openModal: false }
+      );
+      setNotice("Analisis selesai. Hasil ditampilkan di bawah.");
     } catch (err) {
       const isAbort = (err instanceof DOMException && err.name === "AbortError") || controller.signal.aborted;
       if (isAbort) {
@@ -488,6 +515,33 @@ export function SmartReadPlayground({ health, apiBaseUrl }: Props) {
         </div>
       </div>
 
+      {/* Inline result (shown after analysis / when opening history) */}
+      <AnimatePresence initial={false}>
+        {activeResult ? (
+          <motion.div
+            key="inline-result"
+            ref={resultSectionRef}
+            initial={{ opacity: 0, y: 14 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 8 }}
+            transition={SPRING_SOFT}
+            className="scroll-mt-24"
+          >
+            <AnalysisResultView
+              mode="inline"
+              resultKey={activeResult.key}
+              fileName={activeResult.fileName}
+              timestamp={activeResult.timestamp}
+              text={activeResult.text}
+              modelUsed={activeResult.modelUsed}
+              citationStyle={activeResult.citationStyle}
+              prompt={activeResult.prompt}
+              onExpand={() => setModalOpen(true)}
+            />
+          </motion.div>
+        ) : null}
+      </AnimatePresence>
+
       {/* History */}
       <div className="glass-panel rounded-[28px] overflow-hidden">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 px-4 py-4 sm:px-6">
@@ -495,7 +549,7 @@ export function SmartReadPlayground({ health, apiBaseUrl }: Props) {
             <p className="text-[11px] font-medium tracking-[0.16em] text-[#73D9C2] uppercase tabular-meta">Riwayat Analisis</p>
             <p className="text-[13px] leading-[1.7] text-[#DDF7F2]/62">Tersimpan otomatis (maks 25). Klik item untuk membuka hasil.</p>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             {history.length > 0 ? (
               <motion.button type="button" whileTap={{ scale: 0.97 }} whileHover={{ y: -1 }} transition={SPRING}
                 onClick={() => setHistory(clearHistory())}
@@ -528,15 +582,18 @@ export function SmartReadPlayground({ health, apiBaseUrl }: Props) {
                     <div key={h.id} className="group flex flex-col gap-3 rounded-2xl border border-white/12 bg-white/[0.03] px-4 py-3 transition-colors hover:bg-white/[0.05] sm:flex-row sm:items-center sm:justify-between">
                       <button type="button" className="focus-ring min-w-0 flex-1 text-left"
                         onClick={() => {
-                          setModalData({
-                            fileName: h.fileName || h.filename || "Dokumen",
-                            timestamp: h.timestamp,
-                            text: h.result || h.resultText || "",
-                            modelUsed: h.modelUsed,
-                            citationStyle: h.citationStyle,
-                            prompt: h.prompt || h.question || "",
-                          });
-                          setModalOpen(true);
+                          showResult(
+                            {
+                              key: h.id,
+                              fileName: h.fileName || h.filename || "Dokumen",
+                              timestamp: h.timestamp,
+                              text: h.result || h.resultText || "",
+                              modelUsed: h.modelUsed,
+                              citationStyle: h.citationStyle,
+                              prompt: h.prompt || h.question || "",
+                            },
+                            { scroll: true, openModal: false }
+                          );
                         }}>
                         <div className="flex flex-wrap items-center gap-2">
                           <p className="truncate text-sm font-medium text-[#E5FFF5]">{h.fileName || h.filename || "Dokumen"}</p>
@@ -569,14 +626,14 @@ export function SmartReadPlayground({ health, apiBaseUrl }: Props) {
       <ResultModal
         open={modalOpen}
         onClose={() => setModalOpen(false)}
-        fileName={modalData?.fileName}
-        timestamp={modalData?.timestamp ?? null}
-        text={modalData?.text || ""}
-        modelUsed={modalData?.modelUsed}
-        citationStyle={modalData?.citationStyle}
-        prompt={modalData?.prompt}
+        resultKey={activeResult?.key}
+        fileName={activeResult?.fileName}
+        timestamp={activeResult?.timestamp ?? null}
+        text={activeResult?.text || ""}
+        modelUsed={activeResult?.modelUsed}
+        citationStyle={activeResult?.citationStyle}
+        prompt={activeResult?.prompt}
       />
     </motion.section>
   );
 }
-
