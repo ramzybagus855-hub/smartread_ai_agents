@@ -272,6 +272,11 @@ export const SMARTREAD_SYSTEM_INSTRUCTION = [
   "## Sitasi & Referensi",
   "7. Pada bagian Poin-Poin Utama, gunakan bullet list.",
   "8. Pada bagian Sitasi & Referensi, cantumkan daftar rujukan yang dipakai.",
+  "9. Setelah bagian Sitasi & Referensi, tambahkan section paling akhir: ### Glosarium & Istilah Ilmiah.",
+  "   - Identifikasi maksimal 5–8 istilah ilmiah, teknis, singkatan akademis, atau jargon jarang diketahui yang benar-benar muncul di dokumen.",
+  "   - Jelaskan setiap istilah dalam 1–2 kalimat singkat bahasa Indonesia sehari-hari yang mudah dipahami orang awam.",
+  "   - Gunakan format persis: **Nama Istilah** — penjelasan singkat (satu baris per istilah dalam bullet list).",
+  "   - Jika tidak ada istilah yang perlu dijelaskan, tulis: Tidak ditemukan istilah ilmiah khusus yang perlu dijelaskan.",
 ].join("\n");
 
 export function buildAnalysisPrompt(params: {
