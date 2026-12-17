@@ -35,7 +35,7 @@ export function getGeminiClient() {
 }
 
 export function jsonError(message: string, status = 500, extra?: Record<string, unknown>) {
-  return Response.json({ ok: false, error: message, ...extra }, { status });
+  return Response.json({ ok: false, error: message, ...(extra || {}) }, { status });
 }
 
 export function safeJsonParse(text: string): unknown {
@@ -50,17 +50,17 @@ export function normalizeCitationStyle(value: unknown): CitationStyle {
   return value === "human" || value === "natural" || value === "default" ? value : "default";
 }
 
-/** Urutan model fallback (prioritas) - Hobby safe (ringkas). */
+/** Urutan model fallback (stabil/umum tersedia). */
 export const GEMINI_FALLBACK_MODELS = [
-  "gemini-3.8-flash",
   "gemini-2.5-flash",
+  "gemini-2.0-flash",
 ] as const;
 
 /** Matikan retry internal SDK agar kontrol retry ada di kita. */
 export const FAST_GEMINI_HTTP_OPTIONS = { retryOptions: { attempts: 1 } };
 
-const RETRY_DELAY_MS = 300; // jeda 300ms untuk 429/503
-const TIMEOUT_MS = 9000; // Hobby: aman untuk eksekusi ~10s
+const RETRY_DELAY_MS = 300;
+const TIMEOUT_MS = 45000;
 
 const STATUS_TEXT_BY_CODE: Record<number, string> = {
   400: "INVALID_ARGUMENT",
@@ -189,15 +189,9 @@ function isTimeoutLike(err: unknown): boolean {
 }
 
 function friendlyModelFailure(errors: GeminiAttemptError[]): string {
-  if (errors.length === 0) return "Gagal memproses permintaan AI.";
-  const last = errors[errors.length - 1];
-  if (!last) return "Gagal memproses permintaan AI.";
-  if (last.status === 429) return "Layanan AI sedang sibuk (rate limit). Coba lagi beberapa saat.";
-  if (last.status === 503) return "Layanan AI sedang padat. Coba lagi sebentar lagi.";
-  if (last.status === 401 || last.status === 403) return "Kunci API Gemini tidak valid atau tidak memiliki akses. Periksa GEMINI_API_KEY di server.";
-  if (last.status === 400) return "Permintaan ditolak oleh AI. Pastikan PDF valid dan tidak rusak.";
-  if (last.status === 504 || last.statusText === "TIMEOUT") return "Permintaan terlalu lama (timeout). Coba dokumen lebih kecil atau coba lagi.";
-  return "Gagal memproses dokumen. Coba lagi atau gunakan PDF lebih kecil.";
+  if (errors.length === 0) return "Gagal memproses permintaan ke Gemini (tidak ada detail error).";
+  const msgs = errors.map((e) => `${e.model}${e.status ? ` [${e.status}]` : ""}: ${e.message || e.raw || "unknown error"}`);
+  return `Semua model gagal. ${msgs.join(" | ")}`;
 }
 
 export async function generateWithFallback<T>(

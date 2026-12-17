@@ -94,12 +94,17 @@ async function readJsonSafe(res: Response): Promise<Record<string, unknown>> {
 }
 
 function pickErrorMessage(data: Record<string, unknown>, fallback: string): string {
-  return (
+  const base =
     (typeof data.error === "string" && data.error) ||
     (typeof data.message === "string" && data.message) ||
     (typeof data.detail === "string" && data.detail) ||
-    fallback
-  );
+    fallback;
+  const stage = typeof data.stage === "string" ? data.stage : "";
+  const details = Array.isArray(data.details)
+    ? data.details.filter((x): x is string => typeof x === "string").slice(0, 6).join(" | ")
+    : "";
+  const suffix = [stage ? `stage=${stage}` : "", details].filter(Boolean).join(" — ");
+  return suffix ? `${base} (${suffix})` : base;
 }
 
 export async function checkBackendHealth(baseUrl?: string): Promise<BackendHealthStatus> {
