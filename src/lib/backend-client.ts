@@ -169,20 +169,31 @@ export async function analyzeDocument(params: {
   citationStyle: CitationStyle;
   signal?: AbortSignal;
 }): Promise<AnalyzeResult> {
-  const res = await fetch("/api/analyze", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      message: params.message,
-      session_id: params.sessionId,
-      fileUri: params.fileUri,
-      fileBase64: params.fileBase64,
-      mimeType: params.mimeType || "application/pdf",
-      filename: params.filename,
-      citation_style: params.citationStyle,
-    }),
-    signal: params.signal,
-  });
+  const doRequest = async (): Promise<Response> => {
+    return fetch("/api/analyze", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        message: params.message,
+        session_id: params.sessionId,
+        fileUri: params.fileUri,
+        fileBase64: params.fileBase64,
+        mimeType: params.mimeType || "application/pdf",
+        filename: params.filename,
+        citation_style: params.citationStyle,
+      }),
+      signal: params.signal,
+    });
+  };
+
+  let res = await doRequest();
+  if (res.status === 504) {
+    await new Promise((r) => setTimeout(r, 1000));
+    if (params.signal?.aborted) {
+      throw new DOMException("Aborted", "AbortError");
+    }
+    res = await doRequest();
+  }
   const data = await readJsonSafe(res);
   if (!res.ok || data.ok === false) {
     throw new Error(pickErrorMessage(data, `Gagal menganalisis dokumen (${res.status}).`));

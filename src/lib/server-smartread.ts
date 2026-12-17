@@ -60,7 +60,8 @@ export const GEMINI_FALLBACK_MODELS = [
 export const FAST_GEMINI_HTTP_OPTIONS = { retryOptions: { attempts: 1 } };
 
 const RETRY_DELAY_MS = 300;
-const TIMEOUT_MS = 45000;
+const TIMEOUT_FIRST_MS = 25000;
+const TIMEOUT_NEXT_MS = 25000;
 
 const STATUS_TEXT_BY_CODE: Record<number, string> = {
   400: "INVALID_ARGUMENT",
@@ -212,12 +213,12 @@ export async function generateWithFallback<T>(
   for (let mi = 0; mi < models.length; mi++) {
     const model = models[mi];
     tried.push(model);
+    const timeoutMs = mi === 0 ? TIMEOUT_FIRST_MS : TIMEOUT_NEXT_MS;
 
-    // attempt 0,1 => retry max 1x for 429/503 (no aggressive client timeout; rely on maxDuration)
     for (let attempt = 0; attempt <= 1; attempt++) {
       try {
         const timeoutPromise = new Promise<never>((_, reject) =>
-          setTimeout(() => reject(new Error(`Request timeout after ${TIMEOUT_MS}ms`)), TIMEOUT_MS)
+          setTimeout(() => reject(new Error(`Request timeout after ${timeoutMs}ms`)), timeoutMs)
         );
         const result = await Promise.race([call(model), timeoutPromise]);
         const details = errors.map((e) => `${e.model}: [${e.status ?? "ERR"}] ${e.message}`);
@@ -225,23 +226,19 @@ export async function generateWithFallback<T>(
       } catch (err) {
         const isTimeout = isTimeoutLike(err);
         const described = isTimeout
-          ? { status: 504 as number | null, statusText: "TIMEOUT", message: `Request timeout (${Math.round(TIMEOUT_MS / 1000)}s)`, raw: "timeout" }
+          ? { status: 504 as number | null, statusText: "TIMEOUT", message: `Request timeout (${Math.round(timeoutMs / 1000)}s)`, raw: "timeout" }
           : describeGeminiError(err);
         const entry: GeminiAttemptError = { model, ...described };
         errors.push(entry);
 
-        // timeout: pindah ke model berikutnya
         if (isTimeout) break;
 
         const status = described.status;
-        // 404 or 400: langsung lompat ke model berikutnya tanpa retry
         if (status === 404 || status === 400) break;
-        // 429 or 503: retry maksimal 1x dengan jeda 500ms, lalu pindah
         if ((status === 429 || status === 503) && attempt < 1) {
           await delay(RETRY_DELAY_MS);
           continue;
         }
-        // other errors: pindah ke model berikutnya
         break;
       }
     }
