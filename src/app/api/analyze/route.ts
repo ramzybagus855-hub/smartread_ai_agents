@@ -1,4 +1,7 @@
-﻿import { NextRequest } from "next/server";
+﻿export const dynamic = "force-dynamic";
+export const maxDuration = 60;
+
+import { NextRequest } from "next/server";
 import {
   FAST_GEMINI_HTTP_OPTIONS,
   GeminiFallbackError,
@@ -9,9 +12,6 @@ import {
   jsonError,
   normalizeCitationStyle,
 } from "@/lib/server-smartread";
-
-export const dynamic = "force-dynamic";
-export const maxDuration = 60;
 
 type AnalyzeBody = {
   message?: string;
