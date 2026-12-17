@@ -13,7 +13,7 @@ import {
 } from "@/lib/server-smartread";
 
 export const dynamic = "force-dynamic";
-export const maxDuration = 60;
+export const maxDuration = 10;
 
 const MAX_INLINE_BYTES = 3.5 * 1024 * 1024;
 const MAX_UPLOAD_BYTES = 20 * 1024 * 1024;

@@ -1,5 +1,5 @@
 ﻿export const dynamic = "force-dynamic";
-export const maxDuration = 60;
+export const maxDuration = 10;
 
 import { NextRequest } from "next/server";
 import {

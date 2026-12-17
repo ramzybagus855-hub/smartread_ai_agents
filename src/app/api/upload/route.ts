@@ -2,7 +2,7 @@
 import { getGeminiClient, isPdfFile, jsonError, makeSessionId } from "@/lib/server-smartread";
 
 export const dynamic = "force-dynamic";
-export const maxDuration = 60;
+export const maxDuration = 10;
 
 const MAX_INLINE_BYTES = 3 * 1024 * 1024; // <= 3MB use direct multipart->base64 inline
 const MAX_UPLOAD_BYTES = 20 * 1024 * 1024; // max supported
