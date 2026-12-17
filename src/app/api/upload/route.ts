@@ -4,7 +4,7 @@ import { getGeminiClient, isPdfFile, jsonError, makeSessionId } from "@/lib/serv
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
-const MAX_INLINE_BYTES = 3.5 * 1024 * 1024; // safe for Vercel request payload
+const MAX_INLINE_BYTES = 3 * 1024 * 1024; // <= 3MB use direct multipart->base64 inline
 const MAX_UPLOAD_BYTES = 20 * 1024 * 1024; // max supported
 
 function getApiKey(): string {

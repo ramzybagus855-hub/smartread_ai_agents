@@ -43,7 +43,7 @@ const STYLE_OPTIONS: Array<{ value: CitationStyle; label: string; prefix: string
   { value: "natural", label: "/natural", prefix: "/natural ", hint: "Mengalir, lugas, profesional." },
 ];
 
-const MAX_INLINE_BYTES = 3.5 * 1024 * 1024;
+const MAX_INLINE_BYTES = 3 * 1024 * 1024;
 const MAX_FILE_BYTES = 20 * 1024 * 1024;
 const MAX_PROMPT_CHARS = 4000;
 const DEFAULT_PROMPT = "Analisis dokumen ini secara menyeluruh. Buat ringkasan eksekutif, poin-poin utama, analisis detail penting, serta sitasi/referensi bagian yang relevan.";
@@ -161,8 +161,8 @@ export function SmartReadPlayground({ health, apiBaseUrl }: Props) {
     }
     setSelectedFile(file);
     setNotice(file.size > MAX_INLINE_BYTES
-      ? "File lebih dari 3.5 MB: SmartRead akan memakai Gemini File API agar lolos batas payload Vercel."
-      : "File siap dianalisis.");
+      ? "File lebih dari 3 MB: diunggah langsung ke Gemini (resumable) agar tidak lewat batas body Vercel, lalu dianalisis."
+      : "File siap dianalisis (≤3 MB dikirim langsung).");
   };
 
   const onDropFile = (e: React.DragEvent<HTMLDivElement>) => {
