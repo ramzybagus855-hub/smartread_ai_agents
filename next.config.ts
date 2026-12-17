@@ -7,7 +7,6 @@ const securityHeaders = [
   { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=(), interest-cohort=()" },
   { key: "Cross-Origin-Opener-Policy", value: "same-origin" },
   { key: "Cross-Origin-Resource-Policy", value: "same-origin" },
-  // CSP is intentionally moderate to avoid breaking Next.js runtime; strict CSP can be added later with nonce setup.
   {
     key: "Content-Security-Policy",
     value: [
@@ -19,7 +18,7 @@ const securityHeaders = [
       "font-src 'self' data:",
       "style-src 'self' 'unsafe-inline'",
       "script-src 'self' 'unsafe-inline' 'unsafe-eval'",
-      "connect-src 'self' http://localhost:8000 http://127.0.0.1:8000 https:",
+      "connect-src 'self' https://generativelanguage.googleapis.com https://*.googleapis.com https:",
       "object-src 'none'",
     ].join("; "),
   },
@@ -28,9 +27,6 @@ const securityHeaders = [
 const nextConfig: NextConfig = {
   reactStrictMode: true,
   poweredByHeader: false,
-  env: {
-    NEXT_PUBLIC_API_URL: process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000",
-  },
   async headers() {
     return [
       {

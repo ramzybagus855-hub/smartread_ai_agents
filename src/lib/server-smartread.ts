@@ -35,37 +35,34 @@ export function getGeminiClient() {
 }
 
 export function jsonError(message: string, status = 500, extra?: Record<string, unknown>) {
-  return Response.json({ error: message, ...extra }, { status });
+  return Response.json({ ok: false, error: message, ...extra }, { status });
 }
 
 export function safeJsonParse(text: string): unknown {
-  try { return JSON.parse(text); } catch { return null; }
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
 }
 
 export function normalizeCitationStyle(value: unknown): CitationStyle {
   return value === "human" || value === "natural" || value === "default" ? value : "default";
 }
 
-/**
- * Daftar model yang dicoba berurutan. Setiap kegagalan dicatat lengkap agar
- * penyebabnya (quota/model tidak ada/kunci invalid/server sibuk) bisa dilihat.
- */
+/** Urutan model resmi/stabil sesuai permintaan. */
 export const GEMINI_FALLBACK_MODELS = [
-  "gemini-3.8-flash",
-  "gemini-3-flash-preview",
   "gemini-2.5-flash",
+  "gemini-3.8-flash",
   "gemini-2.5-pro",
 ] as const;
 
-/**
- * Matikan retry internal SDK (default 5x dengan backoff) karena itu bisa
- * memakan waktu lama dan memicu timeout di serverless.
- */
+/** Matikan retry internal SDK agar kontrol retry ada di kita (2x, 800ms). */
 export const FAST_GEMINI_HTTP_OPTIONS = { retryOptions: { attempts: 1 } };
 
-const RETRYABLE_STATUSES = new Set([404, 429, 503]);
-const MAX_FALLBACK_DELAY_MS = 500;
-const DEFAULT_FALLBACK_DELAY_MS = 150;
+const RETRYABLE_STATUSES = new Set([429, 503]);
+const RETRY_ATTEMPTS = 2;
+const RETRY_DELAY_MS = 800;
 
 const STATUS_TEXT_BY_CODE: Record<number, string> = {
   400: "INVALID_ARGUMENT",
@@ -79,20 +76,14 @@ const STATUS_TEXT_BY_CODE: Record<number, string> = {
   504: "DEADLINE_EXCEEDED",
 };
 
-/** Rincian kegagalan satu model, diambil apa adanya dari Gemini SDK. */
 export type GeminiAttemptError = {
   model: string;
-  /** Kode HTTP dari ApiError (null jika error bukan berasal dari HTTP). */
   status: number | null;
-  /** Status Gemini SDK, mis. RESOURCE_EXHAUSTED / NOT_FOUND / UNAVAILABLE. */
   statusText: string | null;
-  /** Pesan error yang sudah dirapikan (diambil dari payload error SDK). */
   message: string;
-  /** Pesan error asli apa adanya dari SDK (biasanya JSON). */
   raw: string;
 };
 
-/** Error yang dilempar helper jika semua model gagal. Bisa dibaca client. */
 export class GeminiFallbackError extends Error {
   readonly status: number;
   readonly modelsTried: string[];
@@ -121,12 +112,8 @@ export class GeminiFallbackError extends Error {
 }
 
 export type GenerateWithFallbackOptions = {
-  /** Model yang dicoba lebih dulu, misalnya nilai GEMINI_MODEL dari env. */
   preferredModel?: string;
-  /** Daftar model cadangan. Default: GEMINI_FALLBACK_MODELS. */
   models?: readonly string[];
-  /** Jeda antar percobaan (ms). Dibatasi maksimal 500ms agar aman di Vercel. */
-  delayMs?: number;
 };
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -143,15 +130,14 @@ function isStatusText(value: unknown): value is string {
   return typeof value === "string" && value.trim().length > 0 && !/^\d+$/.test(value.trim());
 }
 
-/** Ekstrak status + pesan asli dari ApiError/@google/genai maupun error standar. */
 function describeGeminiError(err: unknown): Omit<GeminiAttemptError, "model"> {
   const rec = asRecord(err);
   const raw =
     rec && typeof rec.message === "string" && rec.message.trim()
       ? rec.message.trim()
       : typeof err === "string" && err.trim()
-      ? err.trim()
-      : "Error tanpa pesan dari Gemini SDK.";
+        ? err.trim()
+        : "Error tanpa pesan dari Gemini SDK.";
 
   let status: number | null = null;
   let statusText: string | null = null;
@@ -181,32 +167,48 @@ function describeGeminiError(err: unknown): Omit<GeminiAttemptError, "model"> {
   }
 
   if (status === null) {
-    // Format umum: "[503 UNAVAILABLE] ...", "status: 429", "code 404", dll.
     const match = raw.match(/\b(?:status|code|http)\D{0,24}?(\d{3})\b/i);
     if (match) status = Number(match[1]);
   }
   if (!statusText) {
     const match = raw.match(/\b(?:status|reason)\D{0,12}?:\s*([A-Za-z][A-Z0-9_]{3,})/);
-    statusText = match ? match[1].toUpperCase() : status !== null ? STATUS_TEXT_BY_CODE[status] ?? null : null;
+    statusText = match ? match[1].toUpperCase() : status !== null ? (STATUS_TEXT_BY_CODE[status] ?? null) : null;
   }
 
   return { status, statusText, message, raw };
 }
 
-const ALL_MODELS_FAILED_MESSAGE =
-  "Semua model Gemini gagal. Lihat detail error per model pada field 'errors'.";
+function isRetryable(err: Omit<GeminiAttemptError, "model">): boolean {
+  return err.status !== null && RETRYABLE_STATUSES.has(err.status);
+}
 
-/**
- * Jalankan pemanggilan Gemini ke semua model secara berurutan sampai ada yang
- * berhasil. Setiap kegagalan disimpan di `errors`; jika semuanya gagal, error
- * dilempar dengan rincian tersebut dan HTTP status 502/503.
- */
+function delay(ms: number) {
+  return new Promise<void>((resolve) => setTimeout(resolve, ms));
+}
+
+function friendlyModelFailure(errors: GeminiAttemptError[]): string {
+  if (errors.length === 0) return "Gagal memproses permintaan AI.";
+  const last = errors[errors.length - 1];
+  if (last.status === 429) {
+    return "Layanan AI sedang sibuk (batas permintaan tercapai). Coba lagi sebentar lagi.";
+  }
+  if (last.status === 503) {
+    return "Layanan AI sedang padat. Sistem sudah mencoba beberapa model, silakan coba lagi sesaat lagi.";
+  }
+  if (last.status === 401 || last.status === 403) {
+    return "Kunci API Gemini tidak valid atau tidak memiliki akses. Periksa konfigurasi GEMINI_API_KEY di server.";
+  }
+  if (last.status === 400) {
+    return "Permintaan ke AI ditolak. Pastikan file PDF valid dan tidak rusak.";
+  }
+  return "Semua model AI gagal memproses permintaan ini. Silakan coba lagi beberapa saat lagi.";
+}
+
 export async function generateWithFallback<T>(
   call: (model: string) => Promise<T>,
   options: GenerateWithFallbackOptions = {}
-): Promise<{ result: T; modelUsed: string }> {
+): Promise<{ result: T; modelUsed: string; errors: GeminiAttemptError[] }> {
   const models = [...(options.models?.length ? options.models : GEMINI_FALLBACK_MODELS)];
-
   const preferred = options.preferredModel?.trim();
   if (preferred) {
     const index = models.indexOf(preferred);
@@ -214,33 +216,35 @@ export async function generateWithFallback<T>(
     if (index !== 0) models.unshift(preferred);
   }
 
-  const delayMs = Math.min(
-    Math.max(options.delayMs ?? DEFAULT_FALLBACK_DELAY_MS, 0),
-    MAX_FALLBACK_DELAY_MS
-  );
   const tried: string[] = [];
   const errors: GeminiAttemptError[] = [];
 
-  for (let i = 0; i < models.length; i++) {
-    const model = models[i];
+  for (const model of models) {
     tried.push(model);
-
-    try {
-      const result = await call(model);
-      return { result, modelUsed: model };
-    } catch (err) {
-      errors.push({ model, ...describeGeminiError(err) });
-      if (delayMs > 0 && i < models.length - 1) {
-        await new Promise<void>((resolve) => setTimeout(resolve, delayMs));
+    // Retry otomatis (2x percobaan jeda 800ms) untuk error 503/429, lalu pindah model.
+    for (let attempt = 0; attempt <= RETRY_ATTEMPTS; attempt++) {
+      try {
+        const result = await call(model);
+        return { result, modelUsed: model, errors };
+      } catch (err) {
+        const described = describeGeminiError(err);
+        const entry: GeminiAttemptError = { model, ...described };
+        errors.push(entry);
+        const canRetry = isRetryable(described) && attempt < RETRY_ATTEMPTS;
+        if (canRetry) {
+          await delay(RETRY_DELAY_MS);
+          continue;
+        }
+        // pindah ke model berikutnya
+        break;
       }
     }
   }
 
   const allBusy =
-    errors.length > 0 &&
-    errors.every((e) => e.status !== null && RETRYABLE_STATUSES.has(e.status));
+    errors.length > 0 && errors.every((e) => e.status !== null && RETRYABLE_STATUSES.has(e.status));
 
-  throw new GeminiFallbackError(ALL_MODELS_FAILED_MESSAGE, {
+  throw new GeminiFallbackError(friendlyModelFailure(errors), {
     status: allBusy ? 503 : 502,
     modelsTried: tried,
     errors,
@@ -248,3 +252,69 @@ export async function generateWithFallback<T>(
     retryable: allBusy,
   });
 }
+
+export const SMARTREAD_SYSTEM_INSTRUCTION = [
+  "Kamu adalah SmartRead, asisten analisis dokumen PDF yang akurat dan profesional.",
+  "ATURAN WAJIB:",
+  "1. Jawab HANYA berdasarkan isi dokumen yang diberikan. Jangan mengarang informasi di luar dokumen.",
+  "2. Jika informasi tidak ditemukan di dokumen, tulis dengan jujur: \"Informasi ini tidak ditemukan dalam dokumen.\"",
+  "3. Sertakan sitasi/rujukan bagian yang jelas untuk setiap poin penting (contoh: [Halaman 2], [Bagian: Pendahuluan], atau kutipan singkat sumber). Jika nomor halaman tidak pasti, tulis [Halaman tidak disebutkan] dan sebutkan nama bagian/kalimat rujukan.",
+  "4. Gunakan bahasa Indonesia yang jelas, ringkas, dan mudah dipahami.",
+  "5. Format output WAJIB Markdown yang rapi dan terstruktur dengan heading ## atau ###.",
+  "6. Struktur output WAJIB menggunakan heading berikut (gunakan persis):",
+  "## Ringkasan Eksekutif",
+  "## Poin-Poin Utama",
+  "## Analisis & Detail Penting",
+  "## Sitasi & Referensi",
+  "7. Pada bagian Poin-Poin Utama, gunakan bullet list.",
+  "8. Pada bagian Sitasi & Referensi, cantumkan daftar rujukan yang dipakai.",
+].join("\n");
+
+export function buildAnalysisPrompt(params: {
+  filename: string;
+  docText?: string;
+  userInstruction?: string;
+  citationStyle: CitationStyle;
+}): string {
+  const style =
+    params.citationStyle === "human"
+      ? "Gaya bahasa: hangat, jelas, dan mudah dipahami orang awam."
+      : params.citationStyle === "natural"
+        ? "Gaya bahasa: mengalir, lugas, dan profesional."
+        : "Gaya bahasa: ringkas, terstruktur, dan langsung ke inti.";
+
+  const instruction = params.userInstruction?.trim() || "Analisis dokumen ini secara menyeluruh dan berikan ringkasan yang berguna.";
+
+  const parts = [
+    SMARTREAD_SYSTEM_INSTRUCTION,
+    "",
+    style,
+    "",
+    `Nama dokumen: ${params.filename}`,
+    `Instruksi pengguna: ${instruction}`,
+  ];
+
+  if (params.docText && params.docText.trim()) {
+    const maxChars = 120_000;
+    const docText = params.docText.length > maxChars ? params.docText.slice(0, maxChars) + "\n\n[Dokumen dipotong karena batas konteks]" : params.docText;
+    parts.push("", "=== ISI DOKUMEN ===", docText);
+  }
+
+  parts.push("", "Hasil analisis (Markdown terstruktur):");
+  return parts.join("\n");
+}
+
+export function isPdfFile(file: File): boolean {
+  const name = (file.name || "").toLowerCase();
+  return file.type === "application/pdf" || name.endsWith(".pdf");
+}
+
+export function makeSessionId() {
+  return `sess_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+}
+
+export function countPagesFromText(text: string): number {
+  const ff = (text.match(/\f/g) || []).length;
+  return Math.max(1, ff ? ff + 1 : 1);
+}
+

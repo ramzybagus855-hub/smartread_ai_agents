@@ -2,6 +2,7 @@
 import {
   FAST_GEMINI_HTTP_OPTIONS,
   GeminiFallbackError,
+  buildAnalysisPrompt,
   generateWithFallback,
   getGeminiClient,
   getSessionDoc,
@@ -12,24 +13,42 @@ import {
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
-// Alias endpoint untuk /api/analyze (serverless). Menerima JSON yang sama seperti /api/chat.
+type AnalyzeBody = {
+  message?: string;
+  prompt?: string;
+  session_id?: string;
+  sessionId?: string;
+  citation_style?: unknown;
+  fileUri?: string;
+  fileBase64?: string;
+  mimeType?: string;
+  filename?: string;
+  fileName?: string;
+};
+
 export async function POST(req: NextRequest) {
-  let body: Record<string, unknown> | null = null;
+  let body: AnalyzeBody | null = null;
   try {
-    body = (await req.json()) as Record<string, unknown>;
+    body = (await req.json()) as AnalyzeBody;
   } catch {
     return jsonError("Body request harus berupa JSON valid.", 400);
   }
 
-  const message = typeof body?.message === "string" ? body.message.trim() : "";
-  const sessionId = typeof body?.session_id === "string" ? body.session_id.trim() : (typeof body?.sessionId === "string" ? body.sessionId.trim() : "");
+  const message = (typeof body?.message === "string" && body.message.trim())
+    ? body.message.trim()
+    : (typeof body?.prompt === "string" ? body.prompt.trim() : "");
+  const sessionId = (typeof body?.session_id === "string" && body.session_id.trim())
+    ? body.session_id.trim()
+    : (typeof body?.sessionId === "string" ? body.sessionId.trim() : "");
   const citationStyle = normalizeCitationStyle(body?.citation_style);
+  const fileUri = typeof body?.fileUri === "string" ? body.fileUri.trim() : "";
+  const fileBase64 = typeof body?.fileBase64 === "string" ? body.fileBase64.trim() : "";
+  const mimeType = typeof body?.mimeType === "string" && body.mimeType.trim() ? body.mimeType.trim() : "application/pdf";
+  const filename = (typeof body?.filename === "string" && body.filename.trim())
+    ? body.filename.trim()
+    : (typeof body?.fileName === "string" && body.fileName.trim() ? body.fileName.trim() : "document.pdf");
 
-  if (!message) return jsonError("Pertanyaan tidak boleh kosong.", 400);
-  if (!sessionId) return jsonError("session_id wajib dikirim. Unggah dokumen terlebih dahulu.", 400);
-
-  const doc = getSessionDoc(sessionId);
-  if (!doc) return jsonError("Sesi dokumen tidak ditemukan di server. Silakan unggah ulang PDF.", 400);
+  if (!message) return jsonError("Pertanyaan/instruksi analisis tidak boleh kosong.", 400);
 
   let ai;
   try {
@@ -38,43 +57,64 @@ export async function POST(req: NextRequest) {
     return jsonError(err instanceof Error ? err.message : "GEMINI_API_KEY belum dikonfigurasi.", 500);
   }
 
-  const docText = doc.text.length > 120_000 ? doc.text.slice(0, 120_000) + "\n\n[Dokumen dipotong]" : doc.text;
-  const prompt = [
-    "Kamu adalah SmartRead. Jawab hanya berdasarkan dokumen.",
-    citationStyle === "human" ? "Gaya: hangat dan mudah dipahami." : citationStyle === "natural" ? "Gaya: mengalir, lugas, profesional." : "Gaya: ringkas dan terstruktur.",
-    `\n=== DOKUMEN (${doc.filename}) ===\n${docText}`,
-    `\n=== PERTANYAAN ===\n${message}`,
-  ].join("\n");
+  // Build contents: either from uploaded file (fileUri/inlineData) or from stored session text
+  let contents: unknown;
+  let sourceName = filename;
+  let usedSessionId = sessionId || undefined;
+
+  if (fileUri) {
+    const prompt = buildAnalysisPrompt({ filename, userInstruction: message, citationStyle });
+    contents = [{ role: "user", parts: [{ text: prompt }, { fileData: { fileUri, mimeType } }] }];
+  } else if (fileBase64) {
+    const prompt = buildAnalysisPrompt({ filename, userInstruction: message, citationStyle });
+    contents = [{ role: "user", parts: [{ text: prompt }, { inlineData: { mimeType, data: fileBase64 } }] }];
+  } else {
+    if (!sessionId) {
+      return jsonError("session_id wajib dikirim, atau kirim fileUri/fileBase64 untuk analisis langsung.", 400);
+    }
+    const doc = getSessionDoc(sessionId);
+    if (!doc) {
+      return jsonError("Sesi dokumen tidak ditemukan di server. Silakan unggah ulang PDF (sesi serverless bisa reset).", 400);
+    }
+    sourceName = doc.filename;
+    usedSessionId = doc.session_id;
+    const prompt = buildAnalysisPrompt({ filename: doc.filename, docText: doc.text, userInstruction: message, citationStyle });
+    contents = prompt;
+  }
 
   try {
-    const { result, modelUsed } = await generateWithFallback(
+    const { result, modelUsed, errors } = await generateWithFallback(
       (model) =>
         ai.models.generateContent({
           model,
-          contents: prompt,
-          config: { httpOptions: FAST_GEMINI_HTTP_OPTIONS },
+          contents: contents as never,
+          config: { httpOptions: FAST_GEMINI_HTTP_OPTIONS, temperature: 0.2 },
         }),
       { preferredModel: process.env.GEMINI_MODEL }
     );
+
     const text = (result.text || "").trim();
+    if (!text) {
+      return jsonError("AI tidak menghasilkan jawaban. Coba ulangi analisis.", 502, { modelUsed, errors });
+    }
+
     return Response.json({
       ok: true,
       text,
+      result: text,
       formatted_text_with_citations: text,
       citation_style: citationStyle,
-      session_id: sessionId,
-      filename: doc.filename,
+      session_id: usedSessionId || null,
+      filename: sourceName,
       sources: [],
       modelUsed,
     });
   } catch (err) {
-    const message = err instanceof Error ? err.message : "Gagal memproses analisis.";
-    const status = err instanceof GeminiFallbackError ? err.status : 500;
-    const details =
-      err instanceof GeminiFallbackError
-        ? { modelUsed: err.modelUsed, errors: err.errors }
-        : undefined;
-    return jsonError(message, status, details);
+    if (err instanceof GeminiFallbackError) {
+      return jsonError(err.message, err.status, { modelUsed: err.modelUsed, errors: err.errors });
+    }
+    const messageErr = err instanceof Error ? err.message : "Gagal memproses analisis.";
+    return jsonError(messageErr, 500);
   }
 }
 

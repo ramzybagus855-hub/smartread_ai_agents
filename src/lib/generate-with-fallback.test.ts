@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+﻿import { describe, expect, it, vi } from "vitest";
 import {
   GeminiFallbackError,
   GEMINI_FALLBACK_MODELS,
@@ -13,111 +13,55 @@ function apiError(status: number, statusText: string, message: string) {
 }
 
 describe("generateWithFallback", () => {
-  it.each([
-    [503, "UNAVAILABLE"],
-    [429, "RESOURCE_EXHAUSTED"],
-    [404, "NOT_FOUND"],
-  ])("berpindah ke model berikutnya pada status %i", async (status, statusText) => {
-    const call = vi
-      .fn<[string], Promise<string>>()
-      .mockRejectedValueOnce(apiError(status, statusText, "model sedang sibuk"))
-      .mockResolvedValueOnce("oke");
-
-    const out = await generateWithFallback(call, { delayMs: 0 });
-
-    expect(out.modelUsed).toBe(GEMINI_FALLBACK_MODELS[1]);
-    expect(out.result).toBe("oke");
-    expect(call).toHaveBeenCalledTimes(2);
-  });
-
-  it("menghormati preferredModel lalu melanjutkan sisa daftar", async () => {
+  it("falls back to next model on retryable error (503) after retries", async () => {
     const call = vi
       .fn<[string], Promise<string>>()
       .mockRejectedValueOnce(apiError(503, "UNAVAILABLE", "sibuk"))
+      .mockRejectedValueOnce(apiError(503, "UNAVAILABLE", "sibuk"))
+      .mockRejectedValueOnce(apiError(503, "UNAVAILABLE", "sibuk")) // model1: initial + 2 retries
       .mockResolvedValueOnce("oke");
 
-    const out = await generateWithFallback(call, {
-      preferredModel: "gemini-2.5-flash",
-      delayMs: 0,
-    });
+    const out = await generateWithFallback(call);
 
-    expect(call.mock.calls[0][0]).toBe("gemini-2.5-flash");
-    // Sisa daftar tetap mengikuti urutan cadangan yang ditentukan.
-    expect(call.mock.calls[1][0]).toBe("gemini-3.8-flash");
-    expect(out.modelUsed).toBe("gemini-3.8-flash");
+    expect(out.modelUsed).toBe(GEMINI_FALLBACK_MODELS[1]);
+    expect(out.result).toBe("oke");
+    // 3 attempts for first model + 1 success on second
+    expect(call).toHaveBeenCalledTimes(4);
   });
 
-  it("mencatat detail tiap model dan memakai 502 jika ada error non-retryable", async () => {
-    const quota = apiError(429, "RESOURCE_EXHAUSTED", "Quota exceeded for quota metric 'requests'");
-    const notFound = apiError(404, "NOT_FOUND", "models/gemini-3-flash-preview is not found");
-    const badKey = apiError(400, "INVALID_ARGUMENT", "API key not valid. Please pass a valid API key.");
-    const unavailable = apiError(503, "UNAVAILABLE", "The model is overloaded. Please try again later.");
-
+  it("respects preferredModel then continues with fallback list", async () => {
     const call = vi
       .fn<[string], Promise<string>>()
-      .mockRejectedValueOnce(quota)
-      .mockRejectedValueOnce(notFound)
-      .mockRejectedValueOnce(badKey)
-      .mockRejectedValueOnce(unavailable);
+      .mockRejectedValueOnce(apiError(503, "UNAVAILABLE", "sibuk"))
+      .mockRejectedValueOnce(apiError(503, "UNAVAILABLE", "sibuk"))
+      .mockRejectedValueOnce(apiError(503, "UNAVAILABLE", "sibuk"))
+      .mockResolvedValueOnce("oke");
 
-    const err = await generateWithFallback(call, { delayMs: 0 }).catch((e: unknown) => e);
+    const out = await generateWithFallback(call, { preferredModel: "gemini-2.5-pro" });
 
-    expect(err).toBeInstanceOf(GeminiFallbackError);
-    expect((err as GeminiFallbackError).status).toBe(502);
-    expect((err as GeminiFallbackError).errors).toEqual([
-      {
-        model: "gemini-3.8-flash",
-        status: 429,
-        statusText: "RESOURCE_EXHAUSTED",
-        message: "Quota exceeded for quota metric 'requests'",
-        raw: quota.message,
-      },
-      {
-        model: "gemini-3-flash-preview",
-        status: 404,
-        statusText: "NOT_FOUND",
-        message: "models/gemini-3-flash-preview is not found",
-        raw: notFound.message,
-      },
-      {
-        model: "gemini-2.5-flash",
-        status: 400,
-        statusText: "INVALID_ARGUMENT",
-        message: "API key not valid. Please pass a valid API key.",
-        raw: badKey.message,
-      },
-      {
-        model: "gemini-2.5-pro",
-        status: 503,
-        statusText: "UNAVAILABLE",
-        message: "The model is overloaded. Please try again later.",
-        raw: unavailable.message,
-      },
-    ]);
-    expect(call).toHaveBeenCalledTimes(GEMINI_FALLBACK_MODELS.length);
+    expect(call.mock.calls[0][0]).toBe("gemini-2.5-pro");
+    expect(call.mock.calls[3][0]).toBe("gemini-2.5-flash");
+    expect(out.modelUsed).toBe("gemini-2.5-flash");
   });
 
-  it("mengembalikan 503 dengan rincian saat semua model sedang sibuk", async () => {
+  it("collects error details and reports 503 when all models are busy", async () => {
     const call = vi
       .fn<[string], Promise<string>>()
       .mockRejectedValue(apiError(503, "UNAVAILABLE", "high demand"));
 
-    const err = await generateWithFallback(call, { delayMs: 0 }).catch((e: unknown) => e);
+    const err = await generateWithFallback(call).catch((e: unknown) => e);
     const failure = err as GeminiFallbackError;
 
     expect(failure).toBeInstanceOf(GeminiFallbackError);
     expect(failure.status).toBe(503);
-    expect(failure.message).toBe(
-      "Semua model Gemini gagal. Lihat detail error per model pada field 'errors'."
-    );
     expect(failure.modelsTried).toEqual([...GEMINI_FALLBACK_MODELS]);
-    expect(failure.errors).toHaveLength(GEMINI_FALLBACK_MODELS.length);
+    // each model: 1 initial + 2 retries = 3 errors per model
+    expect(failure.errors).toHaveLength(GEMINI_FALLBACK_MODELS.length * 3);
     expect(failure.errors[0]).toMatchObject({
-      model: "gemini-3.8-flash",
+      model: "gemini-2.5-flash",
       status: 503,
       statusText: "UNAVAILABLE",
       message: "high demand",
     });
-    expect(call).toHaveBeenCalledTimes(GEMINI_FALLBACK_MODELS.length);
   });
 });

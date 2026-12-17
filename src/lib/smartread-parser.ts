@@ -1,4 +1,4 @@
-﻿import { SMARTREAD_NOT_FOUND_MARKER } from "./backend-config";
+﻿import { SMARTREAD_NOT_FOUND_MARKER } from "./smartread-constants";
 
 export interface GlossaryItem {
   term: string;
@@ -164,3 +164,4 @@ export function parseSmartReadResponse(rawText: string): ParsedSmartReadResponse
     rawText,
   };
 }
+
