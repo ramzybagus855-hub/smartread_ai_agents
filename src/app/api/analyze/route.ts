@@ -42,7 +42,11 @@ export async function POST(req: NextRequest) {
     : (typeof body?.sessionId === "string" ? body.sessionId.trim() : "");
   const citationStyle = normalizeCitationStyle(body?.citation_style);
   const fileUri = typeof body?.fileUri === "string" ? body.fileUri.trim() : "";
-  const fileBase64 = typeof body?.fileBase64 === "string" ? body.fileBase64.trim() : "";
+  let fileBase64 = typeof body?.fileBase64 === "string" ? body.fileBase64.trim() : "";
+  if (fileBase64.startsWith("data:")) {
+    const idx = fileBase64.indexOf("base64,");
+    if (idx >= 0) fileBase64 = fileBase64.slice(idx + "base64,".length).trim();
+  }
   const mimeType = typeof body?.mimeType === "string" && body.mimeType.trim() ? body.mimeType.trim() : "application/pdf";
   const filename = (typeof body?.filename === "string" && body.filename.trim())
     ? body.filename.trim()
@@ -54,7 +58,7 @@ export async function POST(req: NextRequest) {
   try {
     ai = getGeminiClient();
   } catch (err) {
-    return jsonError(err instanceof Error ? err.message : "GEMINI_API_KEY belum dikonfigurasi.", 500);
+    return jsonError("GEMINI_API_KEY belum dikonfigurasi di Environment Variables Vercel.", 500);
   }
 
   // Build contents: either from uploaded file (fileUri/inlineData) or from stored session text
@@ -83,7 +87,7 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    const { result, modelUsed, errors } = await generateWithFallback(
+    const { result, modelUsed, errors, details } = await generateWithFallback(
       (model) =>
         ai.models.generateContent({
           model,
@@ -95,7 +99,7 @@ export async function POST(req: NextRequest) {
 
     const text = (result.text || "").trim();
     if (!text) {
-      return jsonError("AI tidak menghasilkan jawaban. Coba ulangi analisis.", 502, { modelUsed, errors });
+      return jsonError("AI tidak menghasilkan jawaban. Coba ulangi analisis.", 502, { modelUsed, errors, details });
     }
 
     return Response.json({
@@ -111,10 +115,11 @@ export async function POST(req: NextRequest) {
     });
   } catch (err) {
     if (err instanceof GeminiFallbackError) {
-      return jsonError(err.message, err.status, { modelUsed: err.modelUsed, errors: err.errors });
+      const details = (err.errors || []).map((e: { model?: string; status?: number | null; message?: string }) => `${e.model}: [${e.status ?? "ERR"}] ${e.message ?? ""}`);
+      return jsonError(err.message, err.status, { modelUsed: err.modelUsed, errors: err.errors, details });
     }
     const messageErr = err instanceof Error ? err.message : "Gagal memproses analisis.";
-    return jsonError(messageErr, 500);
+    return jsonError(messageErr, 500, { details: [messageErr] });
   }
 }
 

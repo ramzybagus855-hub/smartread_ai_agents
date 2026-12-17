@@ -29,7 +29,7 @@ export function getSessionDoc(sessionId: string): SessionDoc | undefined {
 export function getGeminiClient() {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) {
-    throw new Error("GEMINI_API_KEY belum dikonfigurasi di environment server.");
+    throw new Error("GEMINI_API_KEY belum dikonfigurasi di Environment Variables Vercel.");
   }
   return new GoogleGenAI({ apiKey });
 }
@@ -50,20 +50,20 @@ export function normalizeCitationStyle(value: unknown): CitationStyle {
   return value === "human" || value === "natural" || value === "default" ? value : "default";
 }
 
-/** Urutan model resmi/stabil sesuai permintaan. */
+/** Urutan model (prioritas yang diminta). */
 export const GEMINI_FALLBACK_MODELS = [
-  "gemini-2.5-flash",
   "gemini-3.8-flash",
+  "gemini-2.5-flash",
+  "gemini-2.5-flash-lite",
   "gemini-2.5-pro",
 ] as const;
 
 /** Matikan retry internal SDK agar kontrol retry ada di kita. */
 export const FAST_GEMINI_HTTP_OPTIONS = { retryOptions: { attempts: 1 } };
 
-const RETRYABLE_STATUSES = new Set([429, 503, 404]);
-const RETRY_ATTEMPTS = 1; // retry maksimal 1x
-const RETRY_DELAY_MS = 300; // jeda 300ms
-const TIMEOUT_MS = 18000;
+const RETRY_DELAY_MS = 500; // jeda 500ms untuk 429/503
+const TIMEOUT_FIRST_MS = 25000;
+const TIMEOUT_NEXT_MS = 18000;
 
 const STATUS_TEXT_BY_CODE: Record<number, string> = {
   400: "INVALID_ARGUMENT",
@@ -179,9 +179,7 @@ function describeGeminiError(err: unknown): Omit<GeminiAttemptError, "model"> {
   return { status, statusText, message, raw };
 }
 
-function isRetryable(err: Omit<GeminiAttemptError, "model">): boolean {
-  return err.status !== null && RETRYABLE_STATUSES.has(err.status);
-}
+
 
 function delay(ms: number) {
   return new Promise<void>((resolve) => setTimeout(resolve, ms));
@@ -214,7 +212,7 @@ function friendlyModelFailure(errors: GeminiAttemptError[]): string {
 export async function generateWithFallback<T>(
   call: (model: string) => Promise<T>,
   options: GenerateWithFallbackOptions = {}
-): Promise<{ result: T; modelUsed: string; errors: GeminiAttemptError[] }> {
+): Promise<{ result: T; modelUsed: string; errors: GeminiAttemptError[]; details: string[] }> {
   const models = [...(options.models?.length ? options.models : GEMINI_FALLBACK_MODELS)];
   const preferred = options.preferredModel?.trim();
   if (preferred) {
@@ -226,47 +224,53 @@ export async function generateWithFallback<T>(
   const tried: string[] = [];
   const errors: GeminiAttemptError[] = [];
 
-  for (const model of models) {
+  for (let mi = 0; mi < models.length; mi++) {
+    const model = models[mi];
     tried.push(model);
-    // retry maksimal 1x (jeda 300ms) hanya jika error bukan timeout
-    for (let attempt = 0; attempt <= RETRY_ATTEMPTS; attempt++) {
+    const timeoutMs = mi === 0 ? TIMEOUT_FIRST_MS : TIMEOUT_NEXT_MS;
+
+    // attempt 0,1 => retry max 1x for 429/503
+    for (let attempt = 0; attempt <= 1; attempt++) {
       try {
         const timeoutPromise = new Promise<never>((_, reject) =>
-          setTimeout(() => reject(new Error("Request timeout after 18000ms")), TIMEOUT_MS)
+          setTimeout(() => reject(new Error(`Request timeout after ${timeoutMs}ms`)), timeoutMs)
         );
         const result = await Promise.race([call(model), timeoutPromise]);
-        return { result, modelUsed: model, errors };
+        const details = errors.map((e) => `${e.model}: [${e.status ?? "ERR"}] ${e.message}`);
+        return { result, modelUsed: model, errors, details };
       } catch (err) {
         const isTimeout = isTimeoutLike(err);
         const described = isTimeout
-          ? { status: 504 as number | null, statusText: "TIMEOUT", message: "Request timeout (18s)", raw: "timeout" }
+          ? { status: 504 as number | null, statusText: "TIMEOUT", message: `Request timeout (${Math.round(timeoutMs / 1000)}s)`, raw: "timeout" }
           : describeGeminiError(err);
         const entry: GeminiAttemptError = { model, ...described };
         errors.push(entry);
 
-        // Jika timeout: langsung pindah ke model berikutnya (no retry)
-        if (isTimeout) {
-          break;
-        }
-        // Retry only for retryable statuses (503/429/404) and only once
-        const canRetry = isRetryable(described) && attempt < RETRY_ATTEMPTS;
-        if (canRetry) {
+        // timeout: langsung pindah ke model berikutnya
+        if (isTimeout) break;
+
+        const status = described.status;
+        // 404 or 400: langsung lompat ke model berikutnya tanpa retry
+        if (status === 404 || status === 400) break;
+        // 429 or 503: retry maksimal 1x dengan jeda 500ms, lalu pindah
+        if ((status === 429 || status === 503) && attempt < 1) {
           await delay(RETRY_DELAY_MS);
           continue;
         }
-        // pindah ke model berikutnya
+        // other errors: pindah ke model berikutnya
         break;
       }
     }
   }
 
   const allBusy =
-    errors.length > 0 && errors.every((e) => e.status !== null && RETRYABLE_STATUSES.has(e.status));
+    errors.length > 0 && errors.every((e) => e.status !== null && (e.status === 429 || e.status === 503));
+  const details = errors.map((e) => `${e.model}: [${e.status ?? "ERR"}] ${e.message}`);
 
   throw new GeminiFallbackError(friendlyModelFailure(errors), {
     status: allBusy ? 503 : 502,
     modelsTried: tried,
-    errors,
+    errors: errors,
     modelUsed: tried[tried.length - 1],
     retryable: allBusy,
   });
