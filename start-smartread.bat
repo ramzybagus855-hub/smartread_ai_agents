@@ -1,7 +1,7 @@
 @echo off
+cd /d "%~dp0"
 setlocal EnableExtensions
 title SmartRead AI Agent - Launcher
-cd /d "%~dp0"
 
 echo ==================================================
 echo   SmartRead AI Agent - Asisten Baca Pintar
@@ -26,7 +26,7 @@ if not exist ".env.local" (
     if exist ".env.example" (
         copy /y ".env.example" ".env.local" >nul
         echo [INFO] File .env.local dibuat dari .env.example.
-        echo        Pastikan LANGFLOW_API_KEY diisi jika Langflow meminta autentikasi.
+        echo        Isi GEMINI_API_KEY agar status Terhubung dan analisis aktif.
     )
 )
 
@@ -40,42 +40,35 @@ if not exist "node_modules" (
     )
 )
 
-if not exist ".next\BUILD_ID" (
-    echo [INFO] Membuat production build Next.js...
-    call npm.cmd run build
-    if errorlevel 1 (
-        echo [ERROR] npm run build gagal.
-        pause
-        exit /b 1
-    )
+echo [INFO] Membuat production build Next.js terbaru...
+call npm.cmd run build
+if errorlevel 1 (
+    echo [ERROR] npm run build gagal.
+    pause
+    exit /b 1
 )
 
-echo [INFO] Memeriksa status Langflow di http://127.0.0.1:7860 ...
-curl.exe -s -m 2 http://127.0.0.1:7860/health >nul 2>&1
-if errorlevel 1 (
-    echo [PERHATIAN] Langflow belum aktif di port 7860.
-    echo             Buka aplikasi Langflow Desktop agar chat dan upload dokumen berjalan live.
-) else (
-    echo [OK] Langflow aktif di http://127.0.0.1:7860
-)
+echo [OK] Build terbaru siap.
+echo [INFO] Pastikan GEMINI_API_KEY sudah diisi di .env.local.
+echo [INFO] Alamat lokal: http://localhost:3000
+echo [INFO] Jika browser masih menampilkan tampilan lama, tekan Ctrl+Shift+R.
 echo.
 
-netstat -ano | findstr /R /C:":3000 .*LISTENING" >nul 2>&1
+netstat -ano | findstr /C:":3000" | findstr /C:"LISTENING" >nul 2>&1
 if not errorlevel 1 (
-    echo [OK] Server SmartRead sudah berjalan di http://localhost:3000
-    start "" http://localhost:3000
-    pause
-    exit /b 0
+    echo [INFO] Menghentikan server lama pada port 3000 ...
+    for /f "tokens=5" %%a in ('netstat -ano ^| findstr /C:":3000" ^| findstr /C:"LISTENING"') do taskkill /PID %%a /F >nul 2>&1
 )
 
 echo [INFO] Menyalakan server SmartRead di http://localhost:3000 ...
 echo [INFO] Tekan Ctrl+C di jendela ini untuk menghentikan server.
 echo.
 
-start "" /b cmd /c "timeout /t 3 /nobreak >nul && start http://localhost:3000"
+start "" /b cmd /c "ping -n 4 127.0.0.1 >nul && start http://localhost:3000"
 call npm.cmd run start
 if errorlevel 1 (
     echo.
     echo [ERROR] Server SmartRead berhenti dengan error.
     pause
+    exit /b 1
 )

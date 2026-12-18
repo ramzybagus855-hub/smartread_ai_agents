@@ -40,6 +40,7 @@ export default function HomePage() {
     const result = await checkBackendHealth(apiBaseUrl);
     setHealth(result);
     setCheckingHealth(false);
+    return result;
   }, [apiBaseUrl]);
 
   useEffect(() => {
@@ -51,8 +52,7 @@ export default function HomePage() {
       <Navbar
         health={health}
         checkingHealth={checkingHealth}
-        onRefreshHealth={() => void refreshHealth()}
-        apiBaseUrl={apiBaseUrl}
+        onRefreshHealth={() => refreshHealth()}
       />
 
       <div className="min-h-screen bg-[#f8faf3] text-[#191c18]">
@@ -70,7 +70,7 @@ export default function HomePage() {
             </p>
           </section>
 
-          <SmartReadPlayground health={health} apiBaseUrl={apiBaseUrl} />
+          <SmartReadPlayground health={health} checkingHealth={checkingHealth} />
 
           <section id="keunggulan" className="scroll-mt-24 grid grid-cols-1 gap-6 border-t border-[#d8ddd2] pt-8 sm:gap-8 lg:grid-cols-12 lg:gap-10 lg:pt-12">
             <div className="lg:col-span-4">

@@ -5,8 +5,6 @@ import { AnimatePresence, motion } from "framer-motion";
 import { AlertCircle, ArrowUp, Clock3, FileText, FileUp, History, Loader2, Trash2, X } from "lucide-react";
 import {
   analyzeDocument,
-  checkBackendHealth,
-  getApiBaseUrl,
   uploadLargeFileResumable,
   uploadSmallFileInline,
   type BackendHealthStatus,
@@ -24,7 +22,7 @@ import {
 
 interface Props {
   health: BackendHealthStatus | null;
-  apiBaseUrl: string;
+  checkingHealth: boolean;
 }
 
 const STYLE_OPTIONS: Array<{ value: CitationStyle; label: string; prefix: string; hint: string }> = [
@@ -73,9 +71,8 @@ function formatDate(ts: number) {
   }
 }
 
-export function SmartReadPlayground({ health, apiBaseUrl }: Props) {
+export function SmartReadPlayground({ health, checkingHealth }: Props) {
   const [localHealth, setLocalHealth] = useState<BackendHealthStatus | null>(health);
-  const [checking, setChecking] = useState(false);
 
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [isDragOver, setIsDragOver] = useState(false);
@@ -117,12 +114,6 @@ export function SmartReadPlayground({ health, apiBaseUrl }: Props) {
   const activeStyle = useMemo(() => detectPrefixStyle(prompt) ?? citationStyle, [prompt, citationStyle]);
   const activeStyleMeta = STYLE_OPTIONS.find((o) => o.value === activeStyle) ?? STYLE_OPTIONS[0];
   const canAnalyze = Boolean(selectedFile) && !analyzing && prompt.trim().length > 0 && prompt.trim().length <= MAX_PROMPT_CHARS;
-
-  const refreshHealth = async () => {
-    setChecking(true);
-    setLocalHealth(await checkBackendHealth(apiBaseUrl || getApiBaseUrl()));
-    setChecking(false);
-  };
 
   const onPickFile = (file: File | null) => {
     setErrorMsg("");
@@ -372,7 +363,7 @@ export function SmartReadPlayground({ health, apiBaseUrl }: Props) {
               </div>
               <div className="hidden sm:block text-right">
                 <p className="text-[11px] text-[#6a7463] sm:text-xs">Status layanan</p>
-                <p className={`mt-1 text-xs font-medium sm:text-[13px] ${localHealth?.connected ? "text-[#3f6742]" : "text-[#8a5a00]"}`}>{checking ? "Memeriksa..." : connectionLabel}</p>
+                <p className={`mt-1 text-xs font-medium sm:text-[13px] ${localHealth?.connected ? "text-[#3f6742]" : "text-[#8a5a00]"}`}>{checkingHealth ? "Memeriksa..." : connectionLabel}</p>
               </div>
             </div>
 
@@ -399,10 +390,7 @@ export function SmartReadPlayground({ health, apiBaseUrl }: Props) {
                 <span className={`text-[11px] tabular-meta sm:text-xs ${prompt.length > MAX_PROMPT_CHARS ? "text-[#9e3f3b]" : "text-[#6a7463]"}`}>{prompt.length}/{MAX_PROMPT_CHARS}</span>
               </div>
               <textarea id="prompt-input" value={prompt} onChange={(e) => setPrompt(e.target.value.slice(0, MAX_PROMPT_CHARS + 200))} onKeyDown={onPromptKeyDown} rows={5} maxLength={MAX_PROMPT_CHARS + 200} placeholder="Contoh: Rangkum poin penting dokumen ini dan sebutkan sitasi halamannya..." className="mt-2 min-h-[100px] w-full rounded-xl border border-[#d4dacd] bg-[#f8faf3] p-3 text-sm leading-relaxed text-[#191c18] placeholder:text-[#7a8275] outline-none transition-colors duration-300 focus:border-[#98a68e] focus:bg-white sm:min-h-[120px] sm:p-4 sm:text-[15px]" disabled={analyzing} />
-              <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
-                <p className="text-[11px] text-[#6a7463] sm:text-xs">Tekan <span className="tabular-meta">Ctrl + Enter</span> untuk mulai analisis.</p>
-                <button type="button" onClick={() => void refreshHealth()} className="focus-ring text-[11px] font-medium text-[#55624d] underline decoration-[#b8c7ae] underline-offset-2 hover:decoration-[#55624d] sm:text-xs">Periksa koneksi</button>
-              </div>
+              <p className="mt-2 text-[11px] text-[#6a7463] sm:text-xs">Tekan <span className="tabular-meta">Ctrl + Enter</span> untuk mulai analisis.</p>
             </div>
 
             <div className="mt-5 rounded-xl bg-[#f2f4ed] p-2.5 sm:p-3.5">
