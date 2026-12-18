@@ -2,17 +2,7 @@
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import {
-  AlertCircle,
-  ArrowUp,
-  BookOpenCheck,
-  Clock3,
-  FileText,
-  FileUp,
-  History,
-  Loader2,
-  Trash2,
-} from "lucide-react";
+import { AlertCircle, ArrowUp, Clock3, FileText, FileUp, History, Loader2, Trash2, X } from "lucide-react";
 import {
   analyzeDocument,
   checkBackendHealth,
@@ -38,18 +28,15 @@ interface Props {
 }
 
 const STYLE_OPTIONS: Array<{ value: CitationStyle; label: string; prefix: string; hint: string }> = [
-  { value: "default", label: "Default", prefix: "", hint: "Ringkas dan terstruktur." },
-  { value: "human", label: "/human", prefix: "/human ", hint: "Hangat, jelas, mudah dipahami." },
-  { value: "natural", label: "/natural", prefix: "/natural ", hint: "Mengalir, lugas, profesional." },
+  { value: "default", label: "default", prefix: "", hint: "Standar terstruktur" },
+  { value: "human", label: "/human", prefix: "/human ", hint: "Ringkas dan komunikatif" },
+  { value: "natural", label: "/natural", prefix: "/natural ", hint: "Mengalir dan natural" },
 ];
 
 const MAX_INLINE_BYTES = 3 * 1024 * 1024;
 const MAX_FILE_BYTES = 20 * 1024 * 1024;
 const MAX_PROMPT_CHARS = 4000;
 const DEFAULT_PROMPT = "Analisis dokumen ini secara menyeluruh. Buat ringkasan eksekutif, poin-poin utama, analisis detail penting, serta sitasi/referensi bagian yang relevan.";
-
-const SPRING = { type: "spring" as const, stiffness: 380, damping: 32, mass: 0.8 };
-const SPRING_SOFT = { type: "spring" as const, stiffness: 320, damping: 28, mass: 0.8 };
 
 type ActiveResult = {
   fileName: string;
@@ -58,7 +45,6 @@ type ActiveResult = {
   modelUsed?: string;
   citationStyle: CitationStyle;
   prompt?: string;
-  /** Stable identity for the current result (used to reset accordion). */
   key: string;
 };
 
@@ -119,11 +105,9 @@ export function SmartReadPlayground({ health, apiBaseUrl }: Props) {
     return () => { abortRef.current?.abort(); };
   }, []);
 
-  // When an active result is set/changed and a scroll was requested, scroll smoothly to it.
   useEffect(() => {
     if (!pendingScrollRef.current || !activeResult) return;
     pendingScrollRef.current = false;
-    // Wait a frame so the section is laid out.
     requestAnimationFrame(() => {
       resultSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
     });
@@ -161,8 +145,8 @@ export function SmartReadPlayground({ health, apiBaseUrl }: Props) {
     }
     setSelectedFile(file);
     setNotice(file.size > MAX_INLINE_BYTES
-      ? "File lebih dari 3 MB: diunggah langsung ke Gemini (resumable) agar tidak lewat batas body Vercel, lalu dianalisis."
-      : "File siap dianalisis (≤3 MB dikirim langsung).");
+      ? "File lebih dari 3 MB akan diunggah bertahap agar proses tetap stabil."
+      : "File siap dianalisis.");
   };
 
   const onDropFile = (e: React.DragEvent<HTMLDivElement>) => {
@@ -204,7 +188,7 @@ export function SmartReadPlayground({ health, apiBaseUrl }: Props) {
     setErrorMsg("");
     setNotice("");
     setStageIndex(1);
-    setStage("1/3 Mengunggah & memvalidasi dokumen...");
+    setStage("1/3 Menyiapkan dokumen...");
 
     const controller = new AbortController();
     abortRef.current = controller;
@@ -215,12 +199,11 @@ export function SmartReadPlayground({ health, apiBaseUrl }: Props) {
       const mimeType = selectedFile.type || "application/pdf";
       const fileName = sanitizeDisplayName(selectedFile.name);
 
-      // Stage 1: upload/prepare
       if (selectedFile.size <= MAX_INLINE_BYTES) {
         const inline = await uploadSmallFileInline({ file: selectedFile });
         fileBase64 = inline.fileBase64;
       } else {
-        setStage("1/3 Mengunggah dokumen besar ke Gemini File API...");
+        setStage("1/3 Mengunggah dokumen secara bertahap...");
         const uploaded = await uploadLargeFileResumable({
           file: selectedFile,
           signal: controller.signal,
@@ -230,9 +213,8 @@ export function SmartReadPlayground({ health, apiBaseUrl }: Props) {
 
       if (controller.signal.aborted) throw new DOMException("Aborted", "AbortError");
 
-      // Stage 2: analyze
       setStageIndex(2);
-      setStage("2/3 AI sedang membedah isi dokumen...");
+      setStage("2/3 Membaca dan menganalisis isi dokumen...");
 
       const result = await analyzeDocument({
         message: trimmedPrompt,
@@ -244,12 +226,11 @@ export function SmartReadPlayground({ health, apiBaseUrl }: Props) {
         signal: controller.signal,
       });
 
-      // Stage 3: finalize
       setStageIndex(3);
-      setStage("3/3 Menyusun sitasi & ringkasan...");
+      setStage("3/3 Merapikan hasil dan sitasi...");
 
       const finalText = (result.text || "").trim();
-      if (!finalText) throw new Error("AI tidak menghasilkan jawaban. Coba ulangi analisis.");
+      if (!finalText) throw new Error("Hasil analisis kosong. Silakan coba lagi.");
 
       const ts = Date.now();
       const next = addHistoryItem({
@@ -273,7 +254,7 @@ export function SmartReadPlayground({ health, apiBaseUrl }: Props) {
         },
         { scroll: true, openModal: false }
       );
-      setNotice("Analisis selesai. Hasil ditampilkan di bawah.");
+      setNotice("Analisis selesai. Hasil ditampilkan di panel kanan.");
     } catch (err) {
       const isAbort = (err instanceof DOMException && err.name === "AbortError") || controller.signal.aborted;
       if (isAbort) {
@@ -301,339 +282,261 @@ export function SmartReadPlayground({ health, apiBaseUrl }: Props) {
     }
   };
 
-  const connectionLabel = localHealth?.connected ? "Online" : "Offline";
+  const connectionLabel = localHealth?.connected ? "Terhubung" : "Tidak terhubung";
 
   return (
     <motion.section
       id="workspace"
-      initial={{ opacity: 0, y: 12 }}
+      initial={{ opacity: 0, y: 10 }}
       animate={{ opacity: 1, y: 0 }}
-      transition={SPRING_SOFT}
-      className="space-y-6"
+      transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }}
+      aria-label="SmartRead Playground"
+      className="rounded-[28px] bg-[#f2f4ed] p-4 sm:p-6 lg:p-8"
     >
-      <div className="glass-panel rounded-[28px] overflow-hidden">
-        <div className="border-b border-white/10 px-4 py-4 sm:px-6 sm:py-5">
-          <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-            <div className="space-y-1.5">
-              <p className="text-[11px] font-medium tracking-[0.16em] text-[#73D9C2] uppercase tabular-meta">Lapis Kerja</p>
-              <h3 className="text-[1.2rem] font-semibold tracking-[-0.015em] text-[#E5FFF5] sm:text-[1.35rem]">
-                Upload PDF, analisis, dapatkan ringkasan bersitasi
-              </h3>
-              <p className="max-w-[60ch] text-[13px] leading-[1.7] text-[#DDF7F2]/62">
-                Mendukung PDF hingga 20 MB. File besar diproses lewat Gemini File API agar stabil di Vercel.
-              </p>
-            </div>
-            <div className="flex flex-wrap items-center gap-2 sm:pt-1">
-              <span className="pill-outline inline-flex items-center gap-2 rounded-full px-3 py-1.5 text-[11px] font-medium text-[#E5FFF5] tabular-meta">
-                <span className={`h-1.5 w-1.5 rounded-full ${localHealth?.connected ? "bg-[#73D9C2] shadow-[0_0_0_3px_rgba(115,217,194,0.12)]" : "bg-amber-200 shadow-[0_0_0_3px_rgba(253,230,138,0.10)]"}`} />
-                Backend {checking ? "..." : connectionLabel}
-              </span>
-              <motion.button type="button" whileTap={{ scale: 0.97 }} whileHover={{ y: -1 }} transition={SPRING}
-                onClick={() => void refreshHealth()}
-                className="pill-outline btn-sheen focus-ring rounded-full px-3 py-1.5 text-[11px] font-medium text-[#E5FFF5] hover:bg-[#E5FFF5]/[0.1]">
-                <span>Cek koneksi</span>
-              </motion.button>
-            </div>
-          </div>
-        </div>
-
-        <div className="space-y-6 px-4 py-5 sm:px-6 sm:py-6">
-          {/* Upload */}
-          <div className="space-y-3.5">
-            <div className="flex flex-wrap items-end justify-between gap-2">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 lg:gap-8 items-start">
+        <div className="lg:col-span-5 flex flex-col gap-5">
+          <div className="rounded-2xl border border-[#d8ddd2] bg-[#ffffff] p-5 sm:p-6">
+            <div className="flex items-start justify-between gap-3">
               <div>
-                <label className="text-[13px] font-medium tracking-[0.01em] text-[#E5FFF5]">Dokumen PDF</label>
-                <p className="mt-0.5 text-[11px] text-[#DDF7F2]/52">Unggah satu dokumen untuk dianalisis.</p>
+                <p className="text-[11px] font-semibold tracking-[0.16em] text-[#6a7463] uppercase">Langkah 1</p>
+                <h2 className="mt-2 font-display text-[30px] leading-none font-semibold text-[#42503d]">Dokumen PDF</h2>
+                <p className="mt-2 text-[13px] leading-6 text-[#5f665a]">Unggah satu file PDF untuk dianalisis.</p>
               </div>
-              <span className="text-[11px] font-normal text-[#DDF7F2]/55 tabular-meta">Maks. 20 MB</span>
+              <span className="shrink-0 rounded-full bg-[#f2f4ed] px-3 py-1.5 text-[11px] font-medium text-[#5f665a] tabular-meta">Maks. 20 MB</span>
             </div>
 
-            <motion.div
+            <div
               onDrop={onDropFile}
               onDragOver={onDragOverZone}
               onDragEnter={onDragOverZone}
               onDragLeave={onDragLeaveZone}
-              animate={isDragOver ? { scale: 1.01 } : { scale: 1 }}
-              transition={SPRING}
-              className={`relative rounded-2xl border px-3.5 py-3.5 sm:px-4 transition-colors duration-200 ${
-                isDragOver
-                  ? "border-[#73D9C2]/70 bg-[#16A6B6]/[0.10] shadow-[0_0_0_1px_rgba(115,217,194,0.35),0_0_40px_rgba(22,166,182,0.18),inset_0_1px_0_rgba(255,255,255,0.16)]"
-                  : "border-white/12 bg-[linear-gradient(180deg,rgba(255,255,255,0.03),rgba(229,255,245,0.015))] shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]"
-              }`}
+              className={`mt-5 rounded-2xl border border-dashed p-4 transition-colors duration-300 ${isDragOver ? "border-[#7a8a72] bg-[#eef3e8]" : "border-[#cfd7c8] bg-[#fbfcf9]"}`}
             >
-              <div className="relative flex flex-col gap-3 sm:flex-row sm:items-center">
-                <input ref={fileInputRef} type="file" accept="application/pdf,.pdf" className="hidden"
-                  onChange={(e) => onPickFile(e.target.files?.[0] || null)} />
-                <motion.button type="button" whileTap={{ scale: 0.97 }} whileHover={{ y: -1 }} transition={SPRING}
-                  onClick={() => fileInputRef.current?.click()}
-                  className="pill-outline btn-sheen focus-ring inline-flex items-center gap-2 self-start rounded-full px-4 py-2.5 text-sm font-medium text-[#E5FFF5] hover:bg-[#E5FFF5]/[0.1]">
-                  <FileUp className="h-4 w-4 text-[#73D9C2]" />
-                  <span>{selectedFile ? "Ganti PDF" : "Pilih PDF"}</span>
-                </motion.button>
-
-                <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+              <input ref={fileInputRef} type="file" accept="application/pdf,.pdf" className="hidden" onChange={(e) => onPickFile(e.target.files?.[0] || null)} />
+              <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+                <div className="min-w-0">
                   {selectedFile ? (
-                    <>
-                      <span className="pill-outline inline-flex max-w-full items-center gap-2 rounded-full px-3 py-1.5 text-[11px] font-medium text-[#E5FFF5]">
-                        <FileText className="h-3.5 w-3.5 shrink-0 text-[#73D9C2]" />
-                        <span className="truncate">{sanitizeDisplayName(selectedFile.name)}</span>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="inline-flex max-w-full items-center gap-2 rounded-full bg-[#d9e7cd] px-3 py-2 text-[12px] font-medium text-[#2f3f2a]">
+                        <FileText className="h-4 w-4 shrink-0 text-[#55624d]" aria-hidden="true" />
+                        <span className="truncate max-w-[220px] sm:max-w-[260px]">{sanitizeDisplayName(selectedFile.name)}</span>
                       </span>
-                      <span className="inline-flex items-center rounded-full border border-[#73D9C2]/30 bg-[#16A6B6]/12 px-3 py-1.5 text-[11px] font-medium text-[#BFF7EA] tabular-meta shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]">
-                        {formatBytes(selectedFile.size)}
-                      </span>
-                    </>
+                      <span className="inline-flex items-center rounded-full bg-[#f2f4ed] px-3 py-2 text-[11px] font-medium text-[#5f665a] tabular-meta">{formatBytes(selectedFile.size)}</span>
+                    </div>
                   ) : (
-                    <p className="text-[12px] text-[#DDF7F2]/45">
-                      {isDragOver ? "Lepaskan PDF untuk memilih." : "Tarik & lepas PDF ke area ini, atau pilih manual."}
-                    </p>
+                    <div>
+                      <p className="text-[14px] font-medium text-[#42503d]">Tarik file PDF ke sini</p>
+                      <p className="mt-1 text-[12px] leading-6 text-[#5f665a]">{isDragOver ? "Lepaskan file untuk memilihnya." : "Atau pilih file dari perangkat Anda."}</p>
+                    </div>
                   )}
                 </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  {selectedFile ? (
+                    <button type="button" onClick={() => onPickFile(null)} className="focus-ring inline-flex h-10 w-10 items-center justify-center rounded-full border border-[#d4dacd] bg-white text-[#6a7463] transition-colors duration-300 hover:bg-[#f2f4ed]" aria-label="Hapus file terpilih" title="Hapus file">
+                      <X className="h-4 w-4" aria-hidden="true" />
+                    </button>
+                  ) : null}
+                  <button type="button" onClick={() => fileInputRef.current?.click()} className="focus-ring inline-flex items-center gap-2 rounded-full border border-[#c5c8be] bg-white px-4 py-2.5 text-[13px] font-medium text-[#42503d] transition-colors duration-300 hover:bg-[#f2f4ed]">
+                    <FileUp className="h-4 w-4 text-[#55624d]" aria-hidden="true" />
+                    <span>{selectedFile ? "Ganti file" : "Pilih file PDF"}</span>
+                  </button>
+                </div>
               </div>
-            </motion.div>
+            </div>
 
-            <AnimatePresence mode="wait">
-              {errorMsg ? (
-                <motion.div key="err" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 6 }} transition={SPRING_SOFT}
-                  className="flex items-start gap-2.5 rounded-2xl border border-amber-200/20 bg-amber-200/[0.08] px-3.5 py-3 text-[12px] leading-[1.7] text-amber-50 shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]">
-                  <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-100/90" />
-                  <span>{errorMsg}</span>
-                </motion.div>
-              ) : notice ? (
-                <motion.div key="notice" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 6 }} transition={SPRING_SOFT}
-                  className="rounded-2xl border border-[#73D9C2]/22 bg-[#16A6B6]/[0.09] px-3.5 py-3 text-[12px] leading-[1.7] font-normal text-[#D9F8F2] shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]">
-                  {notice}
+            <div className="mt-4 space-y-2">
+              <AnimatePresence mode="wait">
+                {errorMsg ? (
+                  <motion.div key="err" initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 4 }} className="flex items-start gap-2.5 rounded-xl border border-[#efcfcc] bg-[#fbeae8] px-3.5 py-3 text-[12px] leading-6 text-[#7f2f2c]">
+                    <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                    <span>{errorMsg}</span>
+                  </motion.div>
+                ) : notice ? (
+                  <motion.div key="notice" initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 4 }} className="rounded-xl border border-[#d7e5d3] bg-[#eef5eb] px-3.5 py-3 text-[12px] leading-6 text-[#35533a]">
+                    {notice}
+                  </motion.div>
+                ) : null}
+              </AnimatePresence>
+              <p className="text-[11px] leading-5 text-[#6a7463] tabular-meta">File di atas 3 MB diproses bertahap agar unggahan tetap stabil.</p>
+            </div>
+          </div>
+
+          <div className="rounded-2xl border border-[#d8ddd2] bg-[#ffffff] p-5 sm:p-6">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <p className="text-[11px] font-semibold tracking-[0.16em] text-[#6a7463] uppercase">Langkah 2</p>
+                <h2 className="mt-2 font-display text-[30px] leading-none font-semibold text-[#42503d]">Instruksi &amp; Gaya</h2>
+                <p className="mt-2 text-[13px] leading-6 text-[#5f665a]">Tulis fokus analisis, lalu pilih gaya bahasa hasil.</p>
+              </div>
+              <div className="hidden sm:block text-right">
+                <p className="text-[11px] text-[#6a7463]">Status layanan</p>
+                <p className={`mt-1 text-[12px] font-medium ${localHealth?.connected ? "text-[#3f6742]" : "text-[#8a5a00]"}`}>{checking ? "Memeriksa..." : connectionLabel}</p>
+              </div>
+            </div>
+
+            <div className="mt-5">
+              <div className="flex items-center justify-between gap-3">
+                <span className="text-[13px] font-medium text-[#42503d]">Gaya sitasi &amp; bahasa</span>
+                <span className="text-[12px] text-[#6a7463]">{activeStyleMeta.hint}</span>
+              </div>
+              <div className="mt-3 flex flex-wrap gap-2" role="group" aria-label="Pilih gaya sitasi">
+                {STYLE_OPTIONS.map((opt) => {
+                  const active = activeStyle === opt.value;
+                  return (
+                    <button key={opt.value} type="button" onClick={() => applyStyle(opt.value)} className={`focus-ring rounded-full px-4 py-2 text-[12px] font-medium transition-colors duration-300 ${active ? "bg-[#55624d] text-white" : "bg-[#f2f4ed] text-[#5f665a] hover:bg-[#e8eee2] hover:text-[#42503d]"}`} aria-pressed={active}>
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="mt-5">
+              <div className="flex items-center justify-between gap-2">
+                <label htmlFor="prompt-input" className="text-[13px] font-medium text-[#42503d]">Instruksi analisis</label>
+                <span className={`text-[11px] tabular-meta ${prompt.length > MAX_PROMPT_CHARS ? "text-[#9e3f3b]" : "text-[#6a7463]"}`}>{prompt.length}/{MAX_PROMPT_CHARS}</span>
+              </div>
+              <textarea id="prompt-input" value={prompt} onChange={(e) => setPrompt(e.target.value.slice(0, MAX_PROMPT_CHARS + 200))} onKeyDown={onPromptKeyDown} rows={5} maxLength={MAX_PROMPT_CHARS + 200} placeholder="Contoh: Rangkum poin penting dokumen ini dan sebutkan sitasi halamannya..." className="mt-2 min-h-[132px] w-full rounded-2xl border border-[#d4dacd] bg-[#f8faf3] px-4 py-3 text-[14px] leading-7 text-[#191c18] placeholder:text-[#7a8275] outline-none transition-colors duration-300 focus:border-[#98a68e] focus:bg-white" disabled={analyzing} />
+              <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+                <p className="text-[11px] text-[#6a7463]">Tekan <span className="tabular-meta">Ctrl + Enter</span> untuk mulai analisis.</p>
+                <button type="button" onClick={() => void refreshHealth()} className="focus-ring text-[11px] font-medium text-[#55624d] underline decoration-[#b8c7ae] underline-offset-2 hover:decoration-[#55624d]">Periksa koneksi</button>
+              </div>
+            </div>
+
+            <div className="mt-5 rounded-2xl bg-[#f2f4ed] p-4">
+              <div className="flex items-center justify-between gap-3">
+                <p className="text-[12px] font-medium text-[#42503d]">Progres analisis</p>
+                <p className="text-[11px] text-[#6a7463] tabular-meta">{analyzing ? `Tahap ${stageIndex}/3` : "Siap saat Anda mulai"}</p>
+              </div>
+              <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-[#dce3d6]">
+                <div className="h-full rounded-full bg-[#7f9574] transition-all duration-500" style={{ width: `${analyzing ? Math.max(12, stageIndex * 33.4) : 0}%` }} />
+              </div>
+              <div className="mt-3 grid grid-cols-3 gap-2 text-[11px] text-[#5f665a]">
+                {["Siapkan", "Analisis", "Rapikan"].map((label, idx) => {
+                  const n = (idx + 1) as 1 | 2 | 3;
+                  const done = stageIndex >= n;
+                  return (
+                    <div key={label} className={`rounded-lg px-2 py-2 text-center ${done ? "bg-[#dfe9d8] text-[#42503d]" : "bg-[#ecefe8]"}`}>
+                      <span className="tabular-meta">{n}.</span> {label}
+                    </div>
+                  );
+                })}
+              </div>
+              <p className="mt-3 min-h-[20px] text-[12px] leading-6 text-[#5f665a]" aria-live="polite">{analyzing ? stage : "Hasil akan muncul di panel kanan setelah analisis selesai."}</p>
+            </div>
+
+            <div className="mt-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <p className="text-[11px] leading-5 text-[#6a7463]">{selectedFile ? "Dokumen siap diproses." : "Pilih file PDF terlebih dahulu sebelum memulai analisis."}</p>
+              <div className="flex items-center gap-2">
+                {analyzing ? (
+                  <button type="button" onClick={handleCancel} className="focus-ring inline-flex items-center justify-center rounded-full border border-[#d7b8b6] bg-[#fbefee] px-4 py-2.5 text-[13px] font-medium text-[#8a3a37] transition-colors duration-300 hover:bg-[#f7e4e2]">Batalkan</button>
+                ) : null}
+                <button type="button" onClick={() => void handleAnalyze()} disabled={!canAnalyze} className="focus-ring inline-flex items-center justify-center gap-2 rounded-full bg-[#55624d] px-5 py-3 text-[14px] font-semibold text-white transition-colors duration-300 hover:bg-[#46523f] disabled:cursor-not-allowed disabled:opacity-50">
+                  {analyzing ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <ArrowUp className="h-4 w-4" aria-hidden="true" />}
+                  <span>{analyzing ? "Memproses..." : "Analisis Dokumen"}</span>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div id="riwayat" className="rounded-2xl border border-[#d8ddd2] bg-[#ffffff] p-5 sm:p-6">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <p className="text-[11px] font-semibold tracking-[0.16em] text-[#6a7463] uppercase">Riwayat Lokal</p>
+                <h2 className="mt-2 font-display text-[30px] leading-none font-semibold text-[#42503d]">Analisis Tersimpan</h2>
+                <p className="mt-2 text-[13px] leading-6 text-[#5f665a]">Maksimal 25 riwayat tersimpan di browser ini.</p>
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="rounded-full bg-[#f2f4ed] px-3 py-1.5 text-[11px] font-medium text-[#5f665a] tabular-meta">{history.length} / 25</span>
+                {history.length > 0 ? (
+                  <button type="button" onClick={() => setHistory(clearHistory())} className="focus-ring inline-flex items-center gap-2 rounded-full border border-[#d7b8b6] bg-[#fbefee] px-3 py-2 text-[11px] font-medium text-[#8a3a37] transition-colors duration-300 hover:bg-[#f7e4e2]">
+                    <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Bersihkan</span>
+                  </button>
+                ) : null}
+              </div>
+            </div>
+
+            <div className="mt-4">
+              <button type="button" onClick={() => setShowHistory((v) => !v)} className="focus-ring inline-flex items-center gap-2 rounded-full border border-[#d4dacd] bg-white px-3 py-2 text-[12px] font-medium text-[#55624d] transition-colors duration-300 hover:bg-[#f2f4ed]" aria-expanded={showHistory} aria-controls="history-list">
+                <History className="h-4 w-4" aria-hidden="true" />
+                <span>{showHistory ? "Sembunyikan riwayat" : "Tampilkan riwayat"}</span>
+              </button>
+            </div>
+
+            <AnimatePresence initial={false}>
+              {showHistory ? (
+                <motion.div id="history-list" initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: "auto" }} exit={{ opacity: 0, height: 0 }} transition={{ duration: 0.25, ease: [0.22, 1, 0.36, 1] }} className="overflow-hidden">
+                  <div className="mt-4 space-y-3">
+                    {history.length === 0 ? (
+                      <div className="rounded-2xl border border-dashed border-[#d4dacd] bg-[#fbfcf9] px-5 py-8 text-center">
+                        <p className="font-display text-[28px] font-semibold text-[#6a7463]">Belum ada riwayat</p>
+                        <p className="mt-2 text-[13px] leading-6 text-[#6a7463]">Hasil analisis yang sudah selesai akan muncul di sini.</p>
+                      </div>
+                    ) : (
+                      history.map((h) => (
+                        <div key={h.id} className="rounded-2xl border border-[#dde3d7] bg-[#fbfcf9] p-4 transition-colors duration-300 hover:bg-[#f6f8f2]">
+                          <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                            <button type="button" className="focus-ring min-w-0 flex-1 rounded-md text-left" onClick={() => { showResult({ key: h.id, fileName: h.fileName || h.filename || "Dokumen", timestamp: h.timestamp, text: h.result || h.resultText || "", modelUsed: h.modelUsed, citationStyle: h.citationStyle, prompt: h.prompt || h.question || "" }, { scroll: true, openModal: false }); }}>
+                              <p className="truncate text-[15px] font-semibold text-[#42503d]">{h.fileName || h.filename || "Dokumen"}</p>
+                              <p className="mt-1 line-clamp-2 text-[12px] leading-6 text-[#5f665a]">{h.prompt || h.question || "(Tanpa instruksi khusus)"}</p>
+                              <div className="mt-3 flex flex-wrap items-center gap-2 text-[11px] text-[#6a7463]">
+                                <span className="inline-flex items-center gap-1.5 tabular-meta"><Clock3 className="h-3.5 w-3.5" aria-hidden="true" />{formatDate(h.timestamp)}</span>
+                                <span className="rounded-full bg-[#f2f4ed] px-2 py-1 text-[#55624d]">{h.citationStyle === "human" ? "/human" : h.citationStyle === "natural" ? "/natural" : "default"}</span>
+                              </div>
+                            </button>
+                            <button type="button" onClick={() => setHistory(removeHistoryItem(h.id))} className="focus-ring inline-flex w-fit items-center gap-2 self-start rounded-full border border-[#e1c7c5] bg-[#fbefee] px-3 py-2 text-[11px] font-medium text-[#8a3a37] transition-colors duration-300 hover:bg-[#f7e4e2]" aria-label="Hapus riwayat ini">
+                              <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                              Hapus
+                            </button>
+                          </div>
+                        </div>
+                      ))
+                    )}
+                  </div>
                 </motion.div>
               ) : null}
             </AnimatePresence>
           </div>
-
-          <div className="h-px bg-gradient-to-r from-transparent via-white/12 to-transparent" />
-
-          {/* Style selector */}
-          <div className="space-y-3">
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-                <span className="text-[13px] font-medium tracking-[0.01em] text-[#E5FFF5]">Gaya sitasi</span>
-                <div className="inline-flex items-center gap-1 rounded-full border border-white/14 bg-[#071A3D]/25 p-1 shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]">
-                  {STYLE_OPTIONS.map((opt) => {
-                    const active = activeStyle === opt.value;
-                    return (
-                      <button key={opt.value} type="button" onClick={() => applyStyle(opt.value)}
-                        className="focus-ring relative rounded-full px-3.5 py-1.5 text-[12px] font-medium transition-colors duration-150" aria-pressed={active}>
-                        {active ? (
-                          <motion.span layoutId="citation-style-pill"
-                            className="absolute inset-0 rounded-full border border-[#73D9C2]/40 border-t-white/25 bg-[linear-gradient(180deg,rgba(115,217,194,0.28),rgba(22,166,182,0.22))] shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_6px_16px_rgba(22,166,182,0.18)]"
-                            transition={SPRING} />
-                        ) : null}
-                        <span className={`relative z-10 ${active ? "text-[#F2FFFB]" : "text-[#DDF7F2]/68 hover:text-[#E5FFF5]"}`}>{opt.label}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-              <p className="text-[11px] leading-[1.7] text-[#DDF7F2]/58 sm:max-w-[280px] sm:text-right">
-                <span className="text-[#DDF7F2]/78">{activeStyleMeta.label}:</span> {activeStyleMeta.hint}
-              </p>
-            </div>
-          </div>
-
-          {/* Prompt */}
-          <div className="space-y-2.5">
-            <div className="flex items-center justify-between gap-2">
-              <div>
-                <label htmlFor="prompt-input" className="text-[13px] font-medium tracking-[0.01em] text-[#E5FFF5]">Instruksi analisis</label>
-                <p className="mt-0.5 text-[11px] text-[#DDF7F2]/50">Tulis pertanyaan atau fokus analisis untuk dokumen ini.</p>
-              </div>
-              <span className={`text-[11px] tabular-meta ${prompt.length > MAX_PROMPT_CHARS ? "text-amber-200" : "text-[#DDF7F2]/48"}`}>
-                {prompt.length}/{MAX_PROMPT_CHARS}
-              </span>
-            </div>
-            <div className="group rounded-2xl border border-white/14 border-t-white/20 bg-[linear-gradient(180deg,rgba(255,255,255,0.045),rgba(229,255,245,0.02))] p-2 shadow-[inset_0_1px_0_rgba(255,255,255,0.1)] transition-[border-color,box-shadow] duration-200 focus-within:border-[#73D9C2]/45 focus-within:shadow-[0_0_0_1px_rgba(115,217,194,0.18),0_0_28px_rgba(22,166,182,0.10),inset_0_1px_0_rgba(255,255,255,0.12)]">
-              <textarea
-                id="prompt-input"
-                value={prompt}
-                onChange={(e) => setPrompt(e.target.value.slice(0, MAX_PROMPT_CHARS + 200))}
-                onKeyDown={onPromptKeyDown}
-                rows={4}
-                maxLength={MAX_PROMPT_CHARS + 200}
-                placeholder="Contoh: Rangkum poin penting dokumen ini dan sebutkan sitasi halamannya..."
-                className="min-h-[112px] w-full resize-y bg-transparent px-2.5 py-2.5 text-[14px] font-normal leading-[1.75] text-[#E5FFF5] placeholder:text-[#DDF7F2]/34 outline-none"
-                disabled={analyzing}
-              />
-              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/10 px-1.5 pt-2.5">
-                <p className="text-[10px] font-normal tracking-[0.01em] text-[#DDF7F2]/48">
-                  <span className="tabular-meta">Ctrl+Enter</span> untuk analisis
-                </p>
-                <div className="flex items-center gap-2">
-                  {analyzing ? (
-                    <motion.button type="button" whileTap={{ scale: 0.97 }} onClick={handleCancel}
-                      className="focus-ring inline-flex items-center gap-2 rounded-full border border-rose-200/28 bg-rose-300/[0.08] px-4 py-2 text-sm font-medium text-rose-50 hover:bg-rose-300/[0.14]">
-                      Batalkan
-                    </motion.button>
-                  ) : null}
-                  <motion.button type="button" whileTap={{ scale: 0.97 }}
-                    whileHover={!canAnalyze ? undefined : { y: -1, boxShadow: "0 10px 28px rgba(22,166,182,0.28), inset 0 1px 0 rgba(255,255,255,0.45)" }}
-                    transition={SPRING}
-                    onClick={() => void handleAnalyze()}
-                    disabled={!canAnalyze}
-                    className="btn-sheen focus-ring inline-flex items-center gap-2 rounded-full border border-[#73D9C2]/45 border-t-white/35 bg-gradient-to-r from-[#16A6B6] to-[#73D9C2] px-5 py-2.5 text-sm font-semibold text-[#04233F] shadow-[0_8px_22px_rgba(22,166,182,0.20),inset_0_1px_0_rgba(255,255,255,0.42)] disabled:cursor-not-allowed disabled:opacity-50 disabled:shadow-none">
-                    {analyzing ? <Loader2 className="h-4 w-4 animate-spin" /> : <ArrowUp className="h-4 w-4" />}
-                    <span>{analyzing ? "Memproses..." : "Analisis Dokumen"}</span>
-                  </motion.button>
-                </div>
-              </div>
-            </div>
-            {!selectedFile ? (
-              <p className="text-[11px] font-normal leading-[1.7] text-[#F7E7A1]/88">Pilih file PDF terlebih dahulu sebelum memulai analisis.</p>
-            ) : null}
-          </div>
-
-          {/* Progress */}
-          <AnimatePresence>
-            {analyzing ? (
-              <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 6 }} transition={SPRING_SOFT}
-                className="rounded-2xl border border-[#16A6B6]/22 border-t-white/20 bg-[linear-gradient(180deg,rgba(255,255,255,0.04),rgba(7,26,61,0.45))] px-4 py-4 shadow-[inset_0_1px_0_rgba(255,255,255,0.12),0_12px_30px_rgba(3,10,28,0.18)]" role="status" aria-live="polite">
-                <div className="flex items-start gap-3.5">
-                  <div className="relative mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center">
-                    <motion.span className="absolute inset-0 rounded-full bg-[#16A6B6]/25 blur-md" animate={{ scale: [1, 1.35, 1], opacity: [0.4, 0.9, 0.4] }} transition={{ duration: 1.8, repeat: Infinity, ease: "easeInOut" }} />
-                    <motion.span className="absolute inset-[6px] rounded-full bg-gradient-to-br from-[#16A6B6]/80 to-[#73D9C2]/80" animate={{ scale: [0.96, 1.05, 0.96], opacity: [0.85, 1, 0.85] }} transition={{ duration: 1.8, repeat: Infinity, ease: "easeInOut" }} />
-                    <span className="relative h-2 w-2 rounded-full bg-[#E5FFF5]/92 shadow-[0_0_12px_rgba(229,255,245,0.95)]" />
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <p className="text-sm font-medium tracking-[-0.01em] text-[#E5FFF5]">Memproses analisis</p>
-                    <p className="mt-1 text-[12px] leading-[1.7] font-normal text-[#DDF7F2]/75">{stage}</p>
-                    <div className="mt-3 flex gap-2">
-                      {[1, 2, 3].map((n) => (
-                        <div key={n} className={`h-1.5 flex-1 rounded-full transition-all duration-500 ${stageIndex >= n ? "bg-gradient-to-r from-[#16A6B6] to-[#73D9C2] shadow-[0_0_10px_rgba(115,217,194,0.35)]" : "bg-white/10"}`} />
-                      ))}
-                    </div>
-                  </div>
-                </div>
-              </motion.div>
-            ) : null}
-          </AnimatePresence>
-        </div>
-      </div>
-
-      {/* Inline result (shown after analysis / when opening history) */}
-      <AnimatePresence initial={false}>
-        {activeResult ? (
-          <motion.div
-            key="inline-result"
-            ref={resultSectionRef}
-            initial={{ opacity: 0, y: 14 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: 8 }}
-            transition={SPRING_SOFT}
-            className="scroll-mt-24"
-          >
-            <AnalysisResultView
-              mode="inline"
-              resultKey={activeResult.key}
-              fileName={activeResult.fileName}
-              timestamp={activeResult.timestamp}
-              text={activeResult.text}
-              modelUsed={activeResult.modelUsed}
-              citationStyle={activeResult.citationStyle}
-              prompt={activeResult.prompt}
-              onExpand={() => setModalOpen(true)}
-            />
-          </motion.div>
-        ) : null}
-      </AnimatePresence>
-
-      {/* History */}
-      <div className="glass-panel rounded-[28px] overflow-hidden">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 px-4 py-4 sm:px-6">
-          <div className="space-y-1">
-            <p className="text-[11px] font-medium tracking-[0.16em] text-[#73D9C2] uppercase tabular-meta">Riwayat Analisis</p>
-            <p className="text-[13px] leading-[1.7] text-[#DDF7F2]/62">Tersimpan otomatis (maks 25). Klik item untuk membuka hasil.</p>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            {history.length > 0 ? (
-              <motion.button type="button" whileTap={{ scale: 0.97 }} whileHover={{ y: -1 }} transition={SPRING}
-                onClick={() => setHistory(clearHistory())}
-                className="btn-sheen focus-ring inline-flex items-center gap-2 rounded-full border border-rose-200/25 bg-rose-300/[0.08] px-3.5 py-2 text-[12px] font-medium text-rose-50 hover:bg-rose-300/[0.14]">
-                <Trash2 className="h-4 w-4" />
-                <span>Bersihkan Riwayat</span>
-              </motion.button>
-            ) : null}
-            <motion.button type="button" whileTap={{ scale: 0.97 }} whileHover={{ y: -1 }} transition={SPRING}
-              onClick={() => setShowHistory((v) => !v)}
-              className="btn-sheen focus-ring inline-flex items-center gap-2 rounded-full border border-white/18 bg-white/[0.05] px-3.5 py-2 text-[12px] font-medium text-[#E5FFF5] hover:bg-white/[0.10]">
-              <History className="h-4 w-4 text-[#73D9C2]" />
-              <span>{showHistory ? "Sembunyikan" : "Tampilkan"}</span>
-            </motion.button>
-          </div>
         </div>
 
-        <AnimatePresence initial={false}>
-          {showHistory ? (
-            <motion.div initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: "auto" }} exit={{ opacity: 0, height: 0 }}
-              transition={{ duration: 0.25, ease: [0.22, 1, 0.36, 1] }} className="px-4 py-4 sm:px-6">
-              {history.length === 0 ? (
-                <div className="rounded-2xl border border-dashed border-white/12 bg-white/[0.02] px-5 py-8 text-center">
-                  <BookOpenCheck className="mx-auto h-8 w-8 text-[#73D9C2]/60" />
-                  <p className="mt-3 text-[13px] text-[#DDF7F2]/65">Belum ada riwayat. Jalankan analisis untuk menyimpannya otomatis.</p>
-                </div>
+        <div className="lg:col-span-7" ref={resultSectionRef}>
+          <div id="hasil" className="scroll-mt-24">
+            <AnimatePresence mode="wait" initial={false}>
+              {activeResult ? (
+                <motion.div key={activeResult.key} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 6 }} transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}>
+                  <AnalysisResultView mode="inline" resultKey={activeResult.key} fileName={activeResult.fileName} timestamp={activeResult.timestamp} text={activeResult.text} modelUsed={activeResult.modelUsed} citationStyle={activeResult.citationStyle} prompt={activeResult.prompt} onExpand={() => setModalOpen(true)} />
+                </motion.div>
               ) : (
-                <div className="space-y-2">
-                  {history.map((h) => (
-                    <div key={h.id} className="group flex flex-col gap-3 rounded-2xl border border-white/12 bg-white/[0.03] px-4 py-3 transition-colors hover:bg-white/[0.05] sm:flex-row sm:items-center sm:justify-between">
-                      <button type="button" className="focus-ring min-w-0 flex-1 text-left"
-                        onClick={() => {
-                          showResult(
-                            {
-                              key: h.id,
-                              fileName: h.fileName || h.filename || "Dokumen",
-                              timestamp: h.timestamp,
-                              text: h.result || h.resultText || "",
-                              modelUsed: h.modelUsed,
-                              citationStyle: h.citationStyle,
-                              prompt: h.prompt || h.question || "",
-                            },
-                            { scroll: true, openModal: false }
-                          );
-                        }}>
-                        <div className="flex flex-wrap items-center gap-2">
-                          <p className="truncate text-sm font-medium text-[#E5FFF5]">{h.fileName || h.filename || "Dokumen"}</p>
-                          {h.modelUsed ? (
-                            <span className="rounded-full border border-[#73D9C2]/25 bg-[#73D9C2]/10 px-2 py-0.5 text-[10px] font-medium text-[#BFF7EA] tabular-meta">{h.modelUsed}</span>
-                          ) : null}
-                        </div>
-                        <p className="mt-1 line-clamp-2 text-[12px] leading-relaxed text-[#DDF7F2]/70">{h.prompt || h.question || "(tanpa instruksi)"}</p>
-                        <p className="mt-2 inline-flex items-center gap-1.5 text-[11px] text-[#DDF7F2]/55 tabular-meta">
-                          <Clock3 className="h-3.5 w-3.5" />
-                          {formatDate(h.timestamp)}
-                        </p>
-                      </button>
-                      <motion.button type="button" whileTap={{ scale: 0.97 }} whileHover={{ y: -1 }} transition={SPRING}
-                        onClick={() => setHistory(removeHistoryItem(h.id))}
-                        className="focus-ring inline-flex w-fit items-center gap-2 self-start rounded-full border border-rose-200/25 bg-rose-300/[0.08] px-3 py-1.5 text-[11px] font-medium text-rose-50 hover:bg-rose-300/[0.14]"
-                        aria-label="Hapus riwayat ini">
-                        <Trash2 className="h-3.5 w-3.5" />
-                        Hapus
-                      </motion.button>
-                    </div>
-                  ))}
-                </div>
+                <motion.div key="empty-result" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 6 }} transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }} className="rounded-[28px] border border-[#d8ddd2] bg-[#ffffff] p-6 sm:p-8">
+                  <p className="text-[11px] font-semibold tracking-[0.16em] text-[#6a7463] uppercase">Hasil Analisis</p>
+                  <h2 className="mt-3 font-display text-[38px] leading-[1.05] font-semibold tracking-[-0.01em] text-[#42503d]">Hasil akan muncul di sini.</h2>
+                  <p className="mt-4 max-w-2xl text-[14px] leading-7 text-[#5f665a]">Setelah dokumen dianalisis, ringkasan, poin penting, analisis, sitasi, dan glosarium akan tampil dalam format yang rapi dan mudah dibaca.</p>
+                  <div className="mt-8 grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    {[
+                      { title: "Ringkasan Eksekutif", desc: "Gambaran singkat isi dokumen." },
+                      { title: "Poin-Poin Utama", desc: "Temuan penting dalam daftar yang jelas." },
+                      { title: "Analisis & Detail", desc: "Penjelasan lebih dalam dari isi dokumen." },
+                      { title: "Sitasi & Glosarium", desc: "Rujukan halaman dan istilah penting." },
+                    ].map((item) => (
+                      <div key={item.title} className="rounded-2xl bg-[#f2f4ed] p-4">
+                        <p className="font-display text-[24px] leading-none font-semibold text-[#55624d]">{item.title}</p>
+                        <p className="mt-2 text-[13px] leading-6 text-[#5f665a]">{item.desc}</p>
+                      </div>
+                    ))}
+                  </div>
+                  <div className="mt-8 rounded-2xl border border-[#dde3d7] bg-[#fbfcf9] p-4">
+                    <p className="text-[12px] font-medium text-[#42503d]">Tips penggunaan</p>
+                    <p className="mt-2 text-[13px] leading-6 text-[#5f665a]">Gunakan instruksi yang spesifik, misalnya minta ringkasan per bab, daftar risiko, atau kutipan halaman untuk klaim tertentu.</p>
+                  </div>
+                </motion.div>
               )}
-            </motion.div>
-          ) : null}
-        </AnimatePresence>
+            </AnimatePresence>
+          </div>
+        </div>
       </div>
 
-      <ResultModal
-        open={modalOpen}
-        onClose={() => setModalOpen(false)}
-        resultKey={activeResult?.key}
-        fileName={activeResult?.fileName}
-        timestamp={activeResult?.timestamp ?? null}
-        text={activeResult?.text || ""}
-        modelUsed={activeResult?.modelUsed}
-        citationStyle={activeResult?.citationStyle}
-        prompt={activeResult?.prompt}
-      />
+      <ResultModal open={modalOpen} onClose={() => setModalOpen(false)} resultKey={activeResult?.key} fileName={activeResult?.fileName} timestamp={activeResult?.timestamp ?? null} text={activeResult?.text || ""} modelUsed={activeResult?.modelUsed} citationStyle={activeResult?.citationStyle} prompt={activeResult?.prompt} />
     </motion.section>
   );
 }

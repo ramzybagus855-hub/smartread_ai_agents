@@ -18,8 +18,6 @@ interface Props {
   resultKey?: string | number;
 }
 
-const SPRING_SOFT = { type: "spring" as const, stiffness: 320, damping: 28, mass: 0.8 };
-
 export function ResultModal({
   open,
   onClose,
@@ -44,17 +42,18 @@ export function ResultModal({
     <AnimatePresence>
       {open ? (
         <motion.div
-          className="fixed inset-0 z-[60] flex items-end justify-center p-3 sm:items-center sm:p-6"
+          className="fixed inset-0 z-[70] flex items-end justify-center p-3 sm:items-center sm:p-6"
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           aria-modal="true"
           role="dialog"
+          aria-label="Pratinjau hasil analisis"
         >
           <motion.button
             type="button"
-            aria-label="Tutup modal"
-            className="absolute inset-0 bg-[#071A3D]/70 backdrop-blur-md"
+            aria-label="Tutup pratinjau"
+            className="absolute inset-0 bg-[#191c18]/35 backdrop-blur-[2px]"
             onClick={onClose}
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
@@ -62,11 +61,11 @@ export function ResultModal({
           />
 
           <motion.div
-            className="relative z-[61] w-full max-w-5xl overflow-hidden rounded-[28px] border border-white/18 border-t-white/30 bg-[linear-gradient(180deg,rgba(255,255,255,0.06),rgba(7,26,61,0.78)_18%,rgba(7,26,61,0.86)_100%)] shadow-[0_24px_80px_rgba(3,10,28,0.55),inset_0_1px_0_rgba(255,255,255,0.20)]"
-            initial={{ opacity: 0, y: 18, scale: 0.98, filter: "blur(6px)" }}
-            animate={{ opacity: 1, y: 0, scale: 1, filter: "blur(0px)" }}
-            exit={{ opacity: 0, y: 14, scale: 0.98, filter: "blur(4px)" }}
-            transition={SPRING_SOFT}
+            className="relative z-[71] w-full max-w-5xl overflow-hidden rounded-3xl border border-[#d8ddd2] bg-[#f8faf3] shadow-[0_20px_60px_rgba(25,28,24,0.16)]"
+            initial={{ opacity: 0, y: 16, scale: 0.98 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 10, scale: 0.98 }}
+            transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
           >
             <AnalysisResultView
               mode="modal"

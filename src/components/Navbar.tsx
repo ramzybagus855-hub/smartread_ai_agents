@@ -1,8 +1,7 @@
 ﻿"use client";
 
 import React from "react";
-import { BookOpenCheck, Radio, RefreshCw } from "lucide-react";
-import { motion } from "framer-motion";
+import { BookOpen, RefreshCw } from "lucide-react";
 import type { BackendHealthStatus } from "@/lib/backend-client";
 
 interface NavbarProps {
@@ -14,57 +13,78 @@ interface NavbarProps {
 
 export function Navbar({ health, checkingHealth, onRefreshHealth }: NavbarProps) {
   const isConnected = Boolean(health?.connected);
+  const statusLabel = checkingHealth ? "Memeriksa..." : isConnected ? "Terhubung" : "Tidak terhubung";
+  const statusTitle = checkingHealth
+    ? "Sedang memeriksa koneksi layanan"
+    : isConnected
+      ? "Layanan analisis siap digunakan"
+      : health?.error || "Layanan belum terhubung";
 
   return (
-    <header className="sticky top-0 z-50 border-b border-white/10 bg-[#071A3D]/35 backdrop-blur-xl backdrop-saturate-[115%] shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]">
-      <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 py-3.5 sm:px-6 lg:px-8">
-        <div className="min-w-0 flex items-center gap-3.5">
-          <div className="relative flex h-10 w-10 shrink-0 items-center justify-center rounded-[14px] border border-white/20 border-t-white/30 bg-[linear-gradient(180deg,rgba(255,255,255,0.1),rgba(229,255,245,0.04))] shadow-[inset_0_1px_0_rgba(255,255,255,0.2),0_8px_20px_rgba(3,10,28,0.18)] backdrop-blur-md">
-            <div className="pointer-events-none absolute inset-x-2 top-0 h-px bg-white/35" />
-            <BookOpenCheck className="h-[18px] w-[18px] text-[#E5FFF5]" />
-          </div>
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
-              <h1 className="text-[17px] font-semibold tracking-[-0.02em] text-[#E5FFF5] sm:text-[19px]">SmartRead</h1>
-              <span className="hidden text-[#E5FFF5]/25 sm:inline">/</span>
-              <p className="truncate text-[11px] font-normal tracking-[0.01em] text-[#DDF7F2]/72 sm:text-xs">
-                Baca dokumen, sintesis jawaban, cek sitasi
-              </p>
-            </div>
-          </div>
-        </div>
+    <header className="sticky top-0 z-50 border-b border-[#d8ddd2] bg-[#f8faf3]/95 backdrop-blur-sm">
+      <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-4 py-4 sm:px-6 lg:px-8">
+        <a href="#workspace" className="inline-flex min-w-0 items-center gap-3 rounded-md focus-ring">
+          <span className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-[#55624d] text-[#ffffff]">
+            <BookOpen className="h-5 w-5" aria-hidden="true" />
+          </span>
+          <span className="min-w-0">
+            <span className="block font-display text-[28px] leading-none font-semibold tracking-[-0.01em] text-[#55624d]">
+              SmartRead
+            </span>
+            <span className="mt-1 block text-[11px] font-medium tracking-[0.14em] text-[#5f665a] uppercase">
+              Asisten Baca Pintar
+            </span>
+          </span>
+        </a>
 
-        <div className="flex items-center gap-2">
+        <nav aria-label="Navigasi utama" className="hidden items-center gap-7 md:flex">
+          <a href="#workspace" className="text-sm font-medium text-[#55624d] transition-colors duration-300 hover:text-[#191c18] focus-ring rounded-sm">
+            Workspace
+          </a>
+          <a href="#hasil" className="text-sm font-medium text-[#5f665a] transition-colors duration-300 hover:text-[#55624d] focus-ring rounded-sm">
+            Hasil Analisis
+          </a>
+          <a href="#keunggulan" className="text-sm font-medium text-[#5f665a] transition-colors duration-300 hover:text-[#55624d] focus-ring rounded-sm">
+            Keunggulan
+          </a>
+          <a href="#riwayat" className="text-sm font-medium text-[#5f665a] transition-colors duration-300 hover:text-[#55624d] focus-ring rounded-sm">
+            Riwayat Lokal
+          </a>
+        </nav>
+
+        <div className="flex items-center gap-2 sm:gap-3">
           <div
-            className="pill-outline inline-flex items-center gap-2 rounded-full px-3 py-1.5 text-[11px] font-medium text-[#E5FFF5] tabular-meta"
-            title={isConnected ? "Backend terhubung" : health?.error || "Backend belum terhubung"}
+            className={`inline-flex items-center gap-2 rounded-full px-3 py-2 text-[12px] font-medium ${
+              isConnected && !checkingHealth
+                ? "bg-[#d8ebd6] text-[#1f4a25]"
+                : "bg-[#fde8c4] text-[#6a4300]"
+            }`}
+            title={statusTitle}
             aria-live="polite"
           >
-            <span className="relative flex h-2 w-2">
-              {isConnected && !checkingHealth ? (
-                <span className="absolute inline-flex h-full w-full rounded-full bg-[#73D9C2]/45 animate-ping [animation-duration:2.4s]" />
-              ) : null}
-              <Radio
-                className={`relative h-2 w-2 ${
-                  checkingHealth ? "text-[#73D9C2]" : isConnected ? "text-[#73D9C2]" : "text-amber-200"
-                }`}
-              />
-            </span>
-            <span>{checkingHealth ? "Mengecek..." : isConnected ? "Online" : "Offline"}</span>
+            <span
+              className={`h-2 w-2 rounded-full ${
+                checkingHealth
+                  ? "bg-[#8a5a00] animate-pulse"
+                  : isConnected
+                    ? "bg-[#3f6742]"
+                    : "bg-[#8a5a00]"
+              }`}
+              aria-hidden="true"
+            />
+            <span>{statusLabel}</span>
           </div>
 
-          <motion.button
+          <button
             type="button"
-            whileTap={{ scale: 0.97 }}
-            whileHover={{ y: -1 }}
-            transition={{ type: "spring", stiffness: 420, damping: 28, mass: 0.6 }}
             onClick={onRefreshHealth}
-            className="pill-outline btn-sheen focus-ring inline-flex items-center gap-2 rounded-full px-3 py-1.5 text-[11px] font-medium text-[#E5FFF5] hover:bg-[#E5FFF5]/[0.1] hover:border-[#E5FFF5]/35"
-            aria-label="Periksa ulang koneksi backend"
+            className="focus-ring inline-flex items-center gap-2 rounded-full border border-[#c5c8be] bg-[#ffffff] px-3 py-2 text-[12px] font-medium text-[#444841] transition-colors duration-300 hover:bg-[#f2f4ed] hover:text-[#191c18]"
+            aria-label="Periksa ulang koneksi layanan"
+            title="Periksa ulang koneksi"
           >
-            <RefreshCw className={`h-3.5 w-3.5 ${checkingHealth ? "animate-spin" : ""}`} />
-            <span className="hidden sm:inline">Refresh</span>
-          </motion.button>
+            <RefreshCw className={`h-3.5 w-3.5 ${checkingHealth ? "animate-spin" : ""}`} aria-hidden="true" />
+            <span className="hidden sm:inline">Periksa</span>
+          </button>
         </div>
       </div>
     </header>

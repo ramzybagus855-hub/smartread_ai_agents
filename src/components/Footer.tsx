@@ -3,18 +3,15 @@
 import React from "react";
 
 export function Footer({ apiBaseUrl }: { apiBaseUrl: string }) {
+  void apiBaseUrl;
   return (
-    <footer className="border-t border-[#E5FFF5]/10 py-6">
-      <div className="mx-auto flex max-w-6xl flex-col gap-2.5 px-4 text-[11px] text-[#DDF7F2]/58 sm:flex-row sm:items-center sm:justify-between sm:px-6 lg:px-8">
-        <p className="font-normal tracking-[0.01em]">
-          <span className="font-medium text-[#DDF7F2]/82">SmartRead</span>
-          <span className="mx-2 text-[#E5FFF5]/25">/</span>
-          <span className="tabular-meta">Citation & Synthesis Workspace</span>
-        </p>
-        <p className="font-normal break-all tabular-meta">
-          <span className="text-[#DDF7F2]/45">API</span>{" "}
-          <span className="font-mono text-[#BFF7EA]/72">{apiBaseUrl}</span>
-        </p>
+    <footer className="border-t border-[#d8ddd2] bg-[#f2f4ed]">
+      <div className="mx-auto flex max-w-7xl flex-col gap-3 px-4 py-6 text-[13px] text-[#5f665a] sm:flex-row sm:items-center sm:justify-between sm:px-6 lg:px-8">
+        <div className="flex flex-col gap-1">
+          <p className="font-display text-[22px] leading-none font-semibold text-[#55624d]">SmartRead</p>
+          <p>Asisten baca dokumen untuk ringkasan dan sitasi yang lebih mudah ditelusuri.</p>
+        </div>
+        <p className="text-[12px] tracking-[0.01em] text-[#5f665a]">Riwayat analisis disimpan secara lokal di browser Anda.</p>
       </div>
     </footer>
   );

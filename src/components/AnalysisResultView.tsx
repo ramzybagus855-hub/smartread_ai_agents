@@ -1,18 +1,7 @@
 ﻿"use client";
 
 import React, { useEffect, useMemo, useState } from "react";
-import { motion } from "framer-motion";
-import {
-  BookOpen,
-  Check,
-  ChevronDown,
-  Copy,
-  Download,
-  FileText,
-  Maximize2,
-  Sparkles,
-  X,
-} from "lucide-react";
+import { Check, ChevronDown, Copy, Download, Maximize2, X } from "lucide-react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import type { CitationStyle } from "@/lib/backend-client";
@@ -36,8 +25,6 @@ export interface AnalysisResultViewProps {
 }
 
 type Section = { id: string; title: string; content: string };
-
-const SPRING = { type: "spring" as const, stiffness: 380, damping: 32, mass: 0.8 };
 
 function formatDateTime(ts?: number | null) {
   if (!ts) return "-";
@@ -73,7 +60,6 @@ function splitMarkdownSections(markdown: string): Section[] {
 
   const sections: Section[] = [];
 
-  // Intro before first heading (if meaningful)
   const first = matches[0];
   const preamble = lines.slice(0, first.index).join("\n").trim();
   if (preamble) {
@@ -114,6 +100,11 @@ function defaultOpenIds(sections: Section[]): Record<string, boolean> {
   return initial;
 }
 
+function countCitationMentions(text: string): number {
+  const matches = text.match(/\[(?:Hal(?:aman)?\.?\s*[^\]\n]+|Sumber\s*[^\]\n]+)\]/gi);
+  return matches ? matches.length : 0;
+}
+
 export function AnalysisResultView({
   mode,
   fileName,
@@ -126,11 +117,11 @@ export function AnalysisResultView({
   onExpand,
   resultKey,
 }: AnalysisResultViewProps) {
+  void modelUsed;
   const [copied, setCopied] = useState(false);
   const sections = useMemo(() => splitMarkdownSections(text), [text]);
   const [openIds, setOpenIds] = useState<Record<string, boolean>>(() => defaultOpenIds(sections));
 
-  // Reset accordion state (only first panel open) when result identity/content changes.
   useEffect(() => {
     setOpenIds(defaultOpenIds(sections));
   }, [resultKey, text, sections]);
@@ -168,120 +159,110 @@ export function AnalysisResultView({
 
   const baseName = (fileName || "smartread-hasil").replace(/\.pdf$/i, "").trim() || "smartread-hasil";
   const isModal = mode === "modal";
+  const citationCount = countCitationMentions(text);
 
   return (
-    <div className={isModal ? "" : "glass-panel rounded-[28px] overflow-hidden"}>
-      {/* Header */}
-      <div className="flex flex-col gap-4 border-b border-white/10 px-4 py-4 sm:px-6 sm:py-5">
+    <div className={isModal ? "bg-[#f8faf3]" : "rounded-[28px] border border-[#d8ddd2] bg-[#ffffff] overflow-hidden"}>
+      <div className="flex flex-col gap-4 border-b border-[#dbe1d5] px-4 py-5 sm:px-6">
         <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="min-w-0 flex-1 space-y-2">
-            <p className="text-[11px] font-medium tracking-[0.16em] text-[#73D9C2] uppercase tabular-meta">Hasil Analisis Dokumen</p>
+          <div className="min-w-0 flex-1 space-y-3">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="inline-flex max-w-full items-center gap-2 rounded-full border border-white/14 bg-white/[0.04] px-3 py-1.5 text-[12px] font-medium text-[#E5FFF5] shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]">
-                <FileText className="h-4 w-4 shrink-0 text-[#73D9C2]" />
-                <span className="truncate max-w-[220px] sm:max-w-[360px]">{fileName || "Dokumen"}</span>
+              <span className="inline-flex items-center rounded-full bg-[#d8ebd6] px-3 py-1 text-[11px] font-semibold tracking-[0.04em] text-[#1f4a25]">
+                Hasil siap ditinjau
               </span>
-              {modelUsed ? (
-                <span className="inline-flex items-center gap-1.5 rounded-full border border-[#73D9C2]/28 bg-[#73D9C2]/10 px-3 py-1.5 text-[11px] font-medium text-[#BFF7EA] tabular-meta">
-                  <Sparkles className="h-3.5 w-3.5" />
-                  <span className="break-words">{modelUsed}</span>
-                </span>
+              <span className="text-[12px] text-[#5f665a] tabular-meta">{formatDateTime(timestamp)}</span>
+            </div>
+
+            <div>
+              <p className="text-[11px] font-semibold tracking-[0.16em] text-[#6a7463] uppercase">Hasil Analisis</p>
+              <h2 className="mt-2 font-display text-[32px] leading-[1.1] font-semibold tracking-[-0.01em] text-[#42503d] break-words">
+                {fileName || "Dokumen PDF"}
+              </h2>
+              {prompt ? (
+                <p className="mt-2 max-w-3xl text-[13px] leading-6 text-[#5f665a]">
+                  <span className="font-medium text-[#444841]">Instruksi:</span> {prompt}
+                </p>
               ) : null}
-              <span className="inline-flex items-center rounded-full border border-[#16A6B6]/30 bg-[#16A6B6]/12 px-3 py-1.5 text-[11px] font-medium text-[#BFF7EA] tabular-meta">
-                {formatDateTime(timestamp)}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center rounded-full bg-[#f2f4ed] px-3 py-1.5 text-[11px] font-medium text-[#55624d]">
+                {sections.length} bagian
+              </span>
+              <span className="inline-flex items-center rounded-full bg-[#f2f4ed] px-3 py-1.5 text-[11px] font-medium text-[#55624d] tabular-meta">
+                {citationCount > 0 ? `${citationCount} rujukan terdeteksi` : "Sitasi mengikuti dokumen"}
               </span>
               {citationStyle ? (
-                <span className="inline-flex items-center rounded-full border border-white/12 bg-white/[0.04] px-3 py-1.5 text-[11px] font-medium text-[#DDF7F2]/80 tabular-meta">
-                  gaya: {citationStyle}
+                <span className="inline-flex items-center rounded-full bg-[#f2f4ed] px-3 py-1.5 text-[11px] font-medium text-[#55624d]">
+                  Gaya: {citationStyle === "human" ? "/human" : citationStyle === "natural" ? "/natural" : "default"}
                 </span>
               ) : null}
             </div>
-            {prompt ? <p className="max-w-3xl text-[12px] leading-relaxed text-[#DDF7F2]/62 break-words">Instruksi: {prompt}</p> : null}
           </div>
 
           {isModal ? (
-            <motion.button
+            <button
               type="button"
-              whileTap={{ scale: 0.97 }}
-              whileHover={{ y: -1, rotate: 90 }}
-              transition={SPRING}
               onClick={onClose}
-              className="focus-ring inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-white/18 bg-white/[0.04] text-[#DDF7F2]/85 hover:bg-white/[0.10] hover:text-[#E5FFF5]"
-              aria-label="Tutup"
-              title="Tutup (Esc)"
+              className="focus-ring inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-[#c5c8be] bg-[#ffffff] text-[#55624d] transition-colors duration-300 hover:bg-[#f2f4ed]"
+              aria-label="Tutup pratinjau"
+              title="Tutup"
             >
-              <X className="h-5 w-5" />
-            </motion.button>
+              <X className="h-5 w-5" aria-hidden="true" />
+            </button>
           ) : null}
         </div>
 
-        {/* Action bar */}
         <div className="flex flex-wrap items-center gap-2">
-          <motion.button
+          <button
             type="button"
-            whileTap={{ scale: 0.97 }}
-            whileHover={{ y: -1 }}
-            transition={SPRING}
             onClick={handleCopy}
             disabled={!canCopy}
-            className="btn-sheen focus-ring inline-flex items-center gap-2 rounded-full border border-white/18 border-t-white/28 bg-white/[0.06] px-3.5 py-2 text-[12px] font-medium text-[#E5FFF5] shadow-[inset_0_1px_0_rgba(255,255,255,0.10)] hover:bg-white/[0.10] disabled:opacity-50"
+            className="focus-ring inline-flex items-center gap-2 rounded-full bg-[#55624d] px-4 py-2.5 text-[12px] font-semibold text-white transition-colors duration-300 hover:bg-[#46523f] disabled:cursor-not-allowed disabled:opacity-50"
           >
-            {copied ? <Check className="h-4 w-4 text-[#73D9C2]" /> : <Copy className="h-4 w-4 text-[#73D9C2]" />}
-            <span>{copied ? "Tersalin!" : "Salin Hasil"}</span>
-          </motion.button>
+            {copied ? <Check className="h-4 w-4" aria-hidden="true" /> : <Copy className="h-4 w-4" aria-hidden="true" />}
+            <span>{copied ? "Tersalin" : "Salin Hasil"}</span>
+          </button>
 
-          <motion.button
+          <button
             type="button"
-            whileTap={{ scale: 0.97 }}
-            whileHover={{ y: -1 }}
-            transition={SPRING}
             onClick={() => downloadText(`${baseName}.md`, text)}
-            className="btn-sheen focus-ring inline-flex items-center gap-2 rounded-full border border-white/18 bg-white/[0.04] px-3.5 py-2 text-[12px] font-medium text-[#E5FFF5] hover:bg-white/[0.10]"
+            className="focus-ring inline-flex items-center gap-2 rounded-full border border-[#c5c8be] bg-[#ffffff] px-4 py-2.5 text-[12px] font-medium text-[#444841] transition-colors duration-300 hover:bg-[#f2f4ed]"
           >
-            <Download className="h-4 w-4 text-[#73D9C2]" />
-            <span>Unduh .MD</span>
-          </motion.button>
+            <Download className="h-4 w-4 text-[#55624d]" aria-hidden="true" />
+            <span>Unduh .md</span>
+          </button>
 
-          <motion.button
+          <button
             type="button"
-            whileTap={{ scale: 0.97 }}
-            whileHover={{ y: -1 }}
-            transition={SPRING}
             onClick={() => downloadText(`${baseName}.txt`, text)}
-            className="btn-sheen focus-ring inline-flex items-center gap-2 rounded-full border border-white/18 bg-white/[0.04] px-3.5 py-2 text-[12px] font-medium text-[#E5FFF5] hover:bg-white/[0.10]"
+            className="focus-ring inline-flex items-center gap-2 rounded-full border border-[#c5c8be] bg-[#ffffff] px-4 py-2.5 text-[12px] font-medium text-[#444841] transition-colors duration-300 hover:bg-[#f2f4ed]"
           >
-            <Download className="h-4 w-4 text-[#73D9C2]" />
-            <span>Unduh .TXT</span>
-          </motion.button>
+            <Download className="h-4 w-4 text-[#55624d]" aria-hidden="true" />
+            <span>Unduh .txt</span>
+          </button>
 
           {!isModal && onExpand ? (
-            <motion.button
+            <button
               type="button"
-              whileTap={{ scale: 0.97 }}
-              whileHover={{ y: -1 }}
-              transition={SPRING}
               onClick={onExpand}
-              className="btn-sheen focus-ring inline-flex items-center gap-2 rounded-full border border-[#73D9C2]/28 bg-[#16A6B6]/[0.10] px-3.5 py-2 text-[12px] font-medium text-[#D9FFF6] hover:bg-[#16A6B6]/[0.16]"
+              className="focus-ring inline-flex items-center gap-2 rounded-full border border-[#c5c8be] bg-[#f2f4ed] px-4 py-2.5 text-[12px] font-medium text-[#42503d] transition-colors duration-300 hover:bg-[#e8eee2]"
             >
-              <Maximize2 className="h-4 w-4 text-[#73D9C2]" />
-              <span>Perbesar / Lihat di Pop-Up</span>
-            </motion.button>
+              <Maximize2 className="h-4 w-4 text-[#55624d]" aria-hidden="true" />
+              <span>Buka Pratinjau</span>
+            </button>
           ) : null}
         </div>
       </div>
 
-      {/* Accordion controls */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 px-4 py-3 sm:px-6">
-        <div className="flex items-center gap-2 text-[12px] text-[#DDF7F2]/70">
-          <BookOpen className="h-4 w-4 text-[#73D9C2]" />
-          <span>{sections.length} bagian hasil analisis</span>
-        </div>
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#e2e7dc] bg-[#fbfcf8] px-4 py-3 sm:px-6">
+        <p className="text-[12px] text-[#5f665a]">Buka bagian yang Anda butuhkan, atau lihat semuanya sekaligus.</p>
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             onClick={openAll}
             disabled={allOpen}
-            className="focus-ring rounded-full border border-white/14 bg-white/[0.04] px-3 py-1.5 text-[11px] font-medium text-[#E5FFF5] hover:bg-white/[0.08] disabled:opacity-40"
+            className="focus-ring rounded-full border border-[#d4dacd] bg-white px-3 py-1.5 text-[11px] font-medium text-[#55624d] transition-colors duration-300 hover:bg-[#f2f4ed] disabled:opacity-45"
           >
             Buka Semua
           </button>
@@ -289,53 +270,60 @@ export function AnalysisResultView({
             type="button"
             onClick={closeAll}
             disabled={noneOpen}
-            className="focus-ring rounded-full border border-white/14 bg-white/[0.04] px-3 py-1.5 text-[11px] font-medium text-[#E5FFF5] hover:bg-white/[0.08] disabled:opacity-40"
+            className="focus-ring rounded-full border border-[#d4dacd] bg-white px-3 py-1.5 text-[11px] font-medium text-[#55624d] transition-colors duration-300 hover:bg-[#f2f4ed] disabled:opacity-45"
           >
             Tutup Semua
           </button>
         </div>
       </div>
 
-      {/* Content */}
       <div className={isModal ? "max-h-[72vh] overflow-y-auto px-4 py-4 sm:px-6 sm:py-5" : "px-4 py-4 sm:px-6 sm:py-5"}>
         <div className="space-y-3">
           {sections.map((section, idx) => {
             const isOpen = Boolean(openIds[section.id]);
+            const panelId = `panel-${section.id}-${mode}`;
             return (
               <div
                 key={section.id}
-                className={`overflow-hidden rounded-2xl border transition-colors duration-200 ${isOpen ? "border-[#16A6B6]/35 bg-[#16A6B6]/[0.06]" : "border-white/12 bg-white/[0.03] hover:bg-white/[0.05]"}`}
+                className={`overflow-hidden rounded-2xl border transition-colors duration-300 ${
+                  isOpen ? "border-[#c9d6bf] bg-[#f6f8f2]" : "border-[#dde3d7] bg-[#fbfcf9]"
+                }`}
               >
                 <button
                   type="button"
                   onClick={() => toggle(section.id)}
-                  className="focus-ring flex w-full items-center justify-between gap-3 px-4 py-3.5 text-left"
+                  className="focus-ring flex w-full items-center justify-between gap-3 px-4 py-4 text-left"
                   aria-expanded={isOpen}
-                  aria-controls={`panel-${section.id}-${mode}`}
+                  aria-controls={panelId}
                 >
                   <div className="flex min-w-0 items-center gap-3">
                     <span
-                      className={`inline-flex h-6 min-w-6 items-center justify-center rounded-full border px-1.5 text-[10px] font-semibold tabular-meta ${isOpen ? "border-[#73D9C2]/35 bg-[#73D9C2]/15 text-[#BFF7EA]" : "border-white/15 bg-white/[0.04] text-[#DDF7F2]/70"}`}
+                      className={`inline-flex h-7 min-w-7 items-center justify-center rounded-full px-2 text-[11px] font-semibold tabular-meta ${
+                        isOpen ? "bg-[#d9e7cd] text-[#42503d]" : "bg-[#ecefe8] text-[#5f665a]"
+                      }`}
                     >
                       {idx + 1}
                     </span>
-                    <span className={`truncate text-[14px] font-semibold tracking-[-0.01em] ${isOpen ? "text-[#EFFFF9]" : "text-[#E5FFF5]/92"}`}>
+                    <span className="truncate font-display text-[24px] leading-none font-semibold text-[#42503d]">
                       {section.title}
                     </span>
                   </div>
-                  <motion.span
-                    animate={{ rotate: isOpen ? 180 : 0 }}
-                    transition={{ duration: 0.25, ease: [0.22, 1, 0.36, 1] }}
-                    className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full border ${isOpen ? "border-[#73D9C2]/30 bg-[#73D9C2]/10 text-[#73D9C2]" : "border-white/12 bg-white/[0.03] text-[#DDF7F2]/70"}`}
+                  <span
+                    className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full border transition-transform duration-300 ${
+                      isOpen
+                        ? "rotate-180 border-[#c9d6bf] bg-[#eef3e8] text-[#55624d]"
+                        : "border-[#d8ddd2] bg-white text-[#6a7463]"
+                    }`}
+                    aria-hidden="true"
                   >
                     <ChevronDown className="h-4 w-4" />
-                  </motion.span>
+                  </span>
                 </button>
 
                 <div className={`grid transition-all duration-300 ease-in-out ${isOpen ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0"}`}>
                   <div className="overflow-hidden">
-                    <div id={`panel-${section.id}-${mode}`} className="border-t border-white/10 px-4 py-4 sm:px-5">
-                      <div className="prose-invert max-w-none text-[14px] leading-[1.8] text-[#E5FFF5]/90 break-words">
+                    <div id={panelId} className="border-t border-[#dde3d7] px-4 py-4 sm:px-5">
+                      <div className="max-w-none text-[14px] leading-7 text-[#3f463d] break-words">
                         <MarkdownText text={section.content} />
                       </div>
                     </div>
@@ -355,23 +343,23 @@ function MarkdownText({ text }: { text: string }) {
     <ReactMarkdown
       remarkPlugins={[remarkGfm]}
       components={{
-        p: ({ children }) => <p className="mb-3 last:mb-0 leading-[1.8] break-words">{children}</p>,
-        ul: ({ children }) => <ul className="mb-3 ml-5 list-disc space-y-1.5 marker:text-[#73D9C2]/75 last:mb-0">{children}</ul>,
-        ol: ({ children }) => <ol className="mb-3 ml-5 list-decimal space-y-1.5 marker:text-[#73D9C2]/75 last:mb-0">{children}</ol>,
-        li: ({ children }) => <li className="leading-[1.8] pl-0.5 break-words">{children}</li>,
-        strong: ({ children }) => <strong className="font-semibold text-[#F2FFFB]">{children}</strong>,
-        em: ({ children }) => <em className="text-[#DDF7F2]/92">{children}</em>,
-        h1: ({ children }) => <h1 className="mb-3 mt-2 text-xl font-semibold text-[#F2FFFB] break-words">{children}</h1>,
-        h2: ({ children }) => <h2 className="mb-3 mt-2 text-lg font-semibold text-[#F2FFFB] break-words">{children}</h2>,
-        h3: ({ children }) => <h3 className="mb-2 mt-2 text-base font-semibold text-[#F2FFFB] break-words">{children}</h3>,
-        blockquote: ({ children }) => <blockquote className="my-3 border-l-2 border-[#73D9C2]/40 pl-4 text-[#DDF7F2]/82 break-words">{children}</blockquote>,
-        code: ({ children }) => <code className="rounded-md bg-white/10 px-1.5 py-0.5 font-mono text-[0.88em] text-[#D9FFF6] break-words">{children}</code>,
-        pre: ({ children }) => <pre className="my-3 overflow-x-auto rounded-xl border border-white/10 bg-[#071A3D]/55 p-3 text-[12px] leading-relaxed">{children}</pre>,
+        p: ({ children }) => <p className="mb-3 last:mb-0 leading-7 break-words">{children}</p>,
+        ul: ({ children }) => <ul className="mb-3 ml-5 list-disc space-y-1.5 marker:text-[#7a8a72] last:mb-0">{children}</ul>,
+        ol: ({ children }) => <ol className="mb-3 ml-5 list-decimal space-y-1.5 marker:text-[#7a8a72] last:mb-0">{children}</ol>,
+        li: ({ children }) => <li className="leading-7 pl-1 break-words">{children}</li>,
+        strong: ({ children }) => <strong className="font-semibold text-[#2f3a2c]">{children}</strong>,
+        em: ({ children }) => <em className="text-[#4e584b]">{children}</em>,
+        h1: ({ children }) => <h1 className="mb-3 mt-2 font-display text-[30px] font-semibold text-[#42503d] break-words">{children}</h1>,
+        h2: ({ children }) => <h2 className="mb-3 mt-2 font-display text-[26px] font-semibold text-[#42503d] break-words">{children}</h2>,
+        h3: ({ children }) => <h3 className="mb-2 mt-2 font-display text-[22px] font-semibold text-[#42503d] break-words">{children}</h3>,
+        blockquote: ({ children }) => <blockquote className="my-3 border-l-2 border-[#98a68e] pl-4 text-[#55604f] break-words">{children}</blockquote>,
+        code: ({ children }) => <code className="rounded-md bg-[#ecefe8] px-1.5 py-0.5 font-mono text-[0.9em] text-[#42503d] break-words">{children}</code>,
+        pre: ({ children }) => <pre className="my-3 overflow-x-auto rounded-xl border border-[#d8ddd2] bg-[#f2f4ed] p-3 text-[12px] leading-relaxed text-[#2f3a2c]">{children}</pre>,
         table: ({ children }) => <div className="my-3 overflow-x-auto"><table className="min-w-full border-collapse text-left text-[13px]">{children}</table></div>,
-        th: ({ children }) => <th className="border-b border-white/15 px-2 py-2 font-semibold text-[#F2FFFB]">{children}</th>,
-        td: ({ children }) => <td className="border-b border-white/10 px-2 py-2 align-top text-[#E5FFF5]/88 break-words">{children}</td>,
-        a: ({ href, children }) => <a href={href} className="text-[#73D9C2] underline decoration-[#73D9C2]/40 underline-offset-2 hover:decoration-[#73D9C2] break-words">{children}</a>,
-        hr: () => <hr className="my-4 border-white/10" />,
+        th: ({ children }) => <th className="border-b border-[#cfd7c8] px-2 py-2 font-semibold text-[#42503d]">{children}</th>,
+        td: ({ children }) => <td className="border-b border-[#e1e6db] px-2 py-2 align-top text-[#444841] break-words">{children}</td>,
+        a: ({ href, children }) => <a href={href} className="text-[#55624d] underline decoration-[#98a68e] underline-offset-2 hover:decoration-[#55624d] break-words">{children}</a>,
+        hr: () => <hr className="my-4 border-[#d8ddd2]" />,
       }}
     >
       {text}

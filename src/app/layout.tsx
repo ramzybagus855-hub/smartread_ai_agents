@@ -1,17 +1,10 @@
 ﻿import type { Metadata } from "next";
-import { JetBrains_Mono } from "next/font/google";
 import "./globals.css";
 
-const jetbrainsMono = JetBrains_Mono({
-  subsets: ["latin"],
-  variable: "--font-jetbrains-mono",
-  display: "swap",
-});
-
 export const metadata: Metadata = {
-  title: "SmartRead — Citation & Synthesis Tool",
+  title: "SmartRead - Asisten Baca Pintar",
   description:
-    "SmartRead membantu memahami dokumen dengan narasi bersitasi. Satu wadah terpadu untuk upload, tanya, dan sintesis kutipan bergaya /human atau /natural.",
+    "SmartRead membantu memahami dokumen PDF dengan ringkasan terstruktur dan sitasi yang mudah ditelusuri.",
 };
 
 export default function RootLayout({
@@ -20,10 +13,8 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="id" className={jetbrainsMono.variable}>
-      <body className="antialiased selection:bg-[#73D9C2]/30 selection:text-[#E5FFF5]">
-        {children}
-      </body>
+    <html lang="id">
+      <body className="antialiased">{children}</body>
     </html>
   );
 }
