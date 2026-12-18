@@ -14,6 +14,7 @@ interface Props {
   modelUsed?: string;
   citationStyle?: CitationStyle;
   prompt?: string;
+  fileSize?: number;
   /** Identity for the displayed result (used to reset accordion state). */
   resultKey?: string | number;
 }
@@ -27,6 +28,7 @@ export function ResultModal({
   modelUsed,
   citationStyle,
   prompt,
+  fileSize,
   resultKey,
 }: Props) {
   useEffect(() => {
@@ -75,6 +77,7 @@ export function ResultModal({
               modelUsed={modelUsed}
               citationStyle={citationStyle}
               prompt={prompt}
+              fileSize={fileSize}
               onClose={onClose}
               resultKey={resultKey}
             />

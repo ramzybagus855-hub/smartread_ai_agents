@@ -1,7 +1,8 @@
 ﻿"use client";
 
 import React from "react";
-import { BookOpen, RefreshCw } from "lucide-react";
+import Image from "next/image";
+import { RefreshCw } from "lucide-react";
 import type { BackendHealthStatus } from "@/lib/backend-client";
 
 interface NavbarProps {
@@ -22,19 +23,16 @@ export function Navbar({ health, checkingHealth, onRefreshHealth }: NavbarProps)
 
   return (
     <header className="sticky top-0 z-50 border-b border-[#d8ddd2] bg-[#f8faf3]/95 backdrop-blur-sm">
-      <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-4 py-4 sm:px-6 lg:px-8">
-        <a href="#workspace" className="inline-flex min-w-0 items-center gap-3 rounded-md focus-ring">
-          <span className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-[#55624d] text-[#ffffff]">
-            <BookOpen className="h-5 w-5" aria-hidden="true" />
-          </span>
-          <span className="min-w-0">
-            <span className="block font-display text-[28px] leading-none font-semibold tracking-[-0.01em] text-[#55624d]">
-              SmartRead
-            </span>
-            <span className="mt-1 block text-[11px] font-medium tracking-[0.14em] text-[#5f665a] uppercase">
-              Asisten Baca Pintar
-            </span>
-          </span>
+      <div className="mx-auto flex max-w-7xl items-center justify-between gap-3 px-3 py-3 sm:gap-4 sm:px-6 sm:py-4 lg:px-8">
+        <a href="#workspace" className="inline-flex min-w-0 items-center rounded-md focus-ring">
+          <Image
+            src="/logo.png"
+            alt="SmartRead - Asisten Baca Pintar"
+            width={1024}
+            height={1024}
+            priority
+            className="h-8 w-auto shrink-0 object-contain sm:h-10"
+          />
         </a>
 
         <nav aria-label="Navigasi utama" className="hidden items-center gap-7 md:flex">
@@ -52,7 +50,7 @@ export function Navbar({ health, checkingHealth, onRefreshHealth }: NavbarProps)
           </a>
         </nav>
 
-        <div className="flex items-center gap-2 sm:gap-3">
+        <div className="flex shrink-0 items-center gap-2 sm:gap-3">
           <div
             className={`inline-flex items-center gap-2 rounded-full px-3 py-2 text-[12px] font-medium ${
               isConnected && !checkingHealth

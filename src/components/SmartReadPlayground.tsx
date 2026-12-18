@@ -45,6 +45,7 @@ type ActiveResult = {
   modelUsed?: string;
   citationStyle: CitationStyle;
   prompt?: string;
+  fileSize?: number;
   key: string;
 };
 
@@ -251,6 +252,7 @@ export function SmartReadPlayground({ health, apiBaseUrl }: Props) {
           modelUsed: result.modelUsed,
           citationStyle: styleForSend,
           prompt: trimmedPrompt,
+          fileSize: selectedFile.size,
         },
         { scroll: true, openModal: false }
       );
@@ -291,7 +293,7 @@ export function SmartReadPlayground({ health, apiBaseUrl }: Props) {
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }}
       aria-label="SmartRead Playground"
-      className="rounded-[28px] bg-[#f2f4ed] p-4 sm:p-6 lg:p-8"
+      className="rounded-[28px] bg-[#f2f4ed] p-3 sm:p-6 lg:p-8"
     >
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 lg:gap-8 items-start">
         <div className="lg:col-span-5 flex flex-col gap-5">
@@ -316,12 +318,12 @@ export function SmartReadPlayground({ health, apiBaseUrl }: Props) {
               <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
                 <div className="min-w-0">
                   {selectedFile ? (
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="inline-flex max-w-full items-center gap-2 rounded-full bg-[#d9e7cd] px-3 py-2 text-[12px] font-medium text-[#2f3f2a]">
+                    <div id="uploaded-file-wrapper" className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
+                      <span className="inline-flex min-w-0 max-w-full items-center gap-2 rounded-full bg-[#d9e7cd] px-3 py-2 text-[12px] font-medium text-[#2f3f2a]">
                         <FileText className="h-4 w-4 shrink-0 text-[#55624d]" aria-hidden="true" />
-                        <span className="truncate max-w-[220px] sm:max-w-[260px]">{sanitizeDisplayName(selectedFile.name)}</span>
+                        <span id="active-file-name" className="min-w-0 max-w-full truncate" title={sanitizeDisplayName(selectedFile.name)}>{sanitizeDisplayName(selectedFile.name)}</span>
                       </span>
-                      <span className="inline-flex items-center rounded-full bg-[#f2f4ed] px-3 py-2 text-[11px] font-medium text-[#5f665a] tabular-meta">{formatBytes(selectedFile.size)}</span>
+                      <span className="inline-flex shrink-0 items-center rounded-full bg-[#f2f4ed] px-3 py-2 text-[11px] font-medium text-[#5f665a] tabular-meta">{formatBytes(selectedFile.size)}</span>
                     </div>
                   ) : (
                     <div>
@@ -411,13 +413,13 @@ export function SmartReadPlayground({ health, apiBaseUrl }: Props) {
               <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-[#dce3d6]">
                 <div className="h-full rounded-full bg-[#7f9574] transition-all duration-500" style={{ width: `${analyzing ? Math.max(12, stageIndex * 33.4) : 0}%` }} />
               </div>
-              <div className="mt-3 grid grid-cols-3 gap-2 text-[11px] text-[#5f665a]">
+              <div className="mt-3 grid grid-cols-3 gap-1.5 text-xs text-[#5f665a] sm:gap-2 sm:text-sm">
                 {["Siapkan", "Analisis", "Rapikan"].map((label, idx) => {
                   const n = (idx + 1) as 1 | 2 | 3;
                   const done = stageIndex >= n;
                   return (
-                    <div key={label} className={`rounded-lg px-2 py-2 text-center ${done ? "bg-[#dfe9d8] text-[#42503d]" : "bg-[#ecefe8]"}`}>
-                      <span className="tabular-meta">{n}.</span> {label}
+                    <div key={label} className={`min-w-0 rounded-lg px-2 py-2 text-center sm:text-left ${done ? "bg-[#dfe9d8] text-[#42503d]" : "bg-[#ecefe8]"}`}>
+                      <span className="tabular-meta">{n}.</span> <span className="break-words">{label}</span>
                     </div>
                   );
                 })}
@@ -505,7 +507,7 @@ export function SmartReadPlayground({ health, apiBaseUrl }: Props) {
             <AnimatePresence mode="wait" initial={false}>
               {activeResult ? (
                 <motion.div key={activeResult.key} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 6 }} transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}>
-                  <AnalysisResultView mode="inline" resultKey={activeResult.key} fileName={activeResult.fileName} timestamp={activeResult.timestamp} text={activeResult.text} modelUsed={activeResult.modelUsed} citationStyle={activeResult.citationStyle} prompt={activeResult.prompt} onExpand={() => setModalOpen(true)} />
+                  <AnalysisResultView mode="inline" resultKey={activeResult.key} fileName={activeResult.fileName} timestamp={activeResult.timestamp} text={activeResult.text} modelUsed={activeResult.modelUsed} citationStyle={activeResult.citationStyle} prompt={activeResult.prompt} fileSize={activeResult.fileSize} onExpand={() => setModalOpen(true)} />
                 </motion.div>
               ) : (
                 <motion.div key="empty-result" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 6 }} transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }} className="rounded-[28px] border border-[#d8ddd2] bg-[#ffffff] p-6 sm:p-8">
@@ -536,7 +538,7 @@ export function SmartReadPlayground({ health, apiBaseUrl }: Props) {
         </div>
       </div>
 
-      <ResultModal open={modalOpen} onClose={() => setModalOpen(false)} resultKey={activeResult?.key} fileName={activeResult?.fileName} timestamp={activeResult?.timestamp ?? null} text={activeResult?.text || ""} modelUsed={activeResult?.modelUsed} citationStyle={activeResult?.citationStyle} prompt={activeResult?.prompt} />
+      <ResultModal open={modalOpen} onClose={() => setModalOpen(false)} resultKey={activeResult?.key} fileName={activeResult?.fileName} timestamp={activeResult?.timestamp ?? null} text={activeResult?.text || ""} modelUsed={activeResult?.modelUsed} citationStyle={activeResult?.citationStyle} prompt={activeResult?.prompt} fileSize={activeResult?.fileSize} />
     </motion.section>
   );
 }

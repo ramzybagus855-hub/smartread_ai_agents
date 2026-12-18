@@ -16,6 +16,7 @@ export interface AnalysisResultViewProps {
   modelUsed?: string;
   citationStyle?: CitationStyle;
   prompt?: string;
+  fileSize?: number;
   onClose?: () => void;
   onExpand?: () => void;
   /** When this value changes, accordion state resets to default (first panel open). */
@@ -33,6 +34,12 @@ function formatDateTime(ts?: number | null) {
   } catch {
     return new Date(ts).toLocaleString("id-ID");
   }
+}
+
+function formatFileSize(bytes?: number) {
+  if (!bytes || bytes <= 0) return "-";
+  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
 function slugify(s: string) {
@@ -113,6 +120,7 @@ export function AnalysisResultView({
   modelUsed,
   citationStyle,
   prompt,
+  fileSize,
   onClose,
   onExpand,
   resultKey,
@@ -175,7 +183,7 @@ export function AnalysisResultView({
 
             <div>
               <p className="text-[11px] font-semibold tracking-[0.16em] text-[#6a7463] uppercase">Hasil Analisis</p>
-              <h2 className="mt-2 font-display text-[32px] leading-[1.1] font-semibold tracking-[-0.01em] text-[#42503d] break-words">
+              <h2 id="result-doc-title" title={fileName || "Dokumen PDF"} className="mt-2 min-w-0 font-display text-[28px] leading-[1.15] font-semibold tracking-[-0.01em] text-[#42503d] break-words sm:text-[32px]">
                 {fileName || "Dokumen PDF"}
               </h2>
               {prompt ? (
@@ -185,19 +193,25 @@ export function AnalysisResultView({
               ) : null}
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="inline-flex items-center rounded-full bg-[#f2f4ed] px-3 py-1.5 text-[11px] font-medium text-[#55624d]">
-                {sections.length} bagian
-              </span>
-              <span className="inline-flex items-center rounded-full bg-[#f2f4ed] px-3 py-1.5 text-[11px] font-medium text-[#55624d] tabular-meta">
-                {citationCount > 0 ? `${citationCount} rujukan terdeteksi` : "Sitasi mengikuti dokumen"}
-              </span>
-              {citationStyle ? (
+            <div className="grid grid-cols-3 gap-1.5 sm:gap-2">
+              {[
+                { label: "Struktur", value: `${sections.length} bagian` },
+                { label: "Sitasi", value: citationCount > 0 ? `${citationCount} rujukan` : "Sesuai dokumen" },
+                { label: "Ukuran PDF", value: formatFileSize(fileSize) },
+              ].map((metric) => (
+                <div key={metric.label} className="min-w-0 rounded-xl bg-[#f2f4ed] p-3 text-center text-xs text-[#5f665a] sm:p-gutter-md sm:text-left sm:text-sm">
+                  <p className="text-[10px] font-semibold tracking-[0.12em] text-[#6a7463] uppercase sm:text-[11px]">{metric.label}</p>
+                  <p className="mt-1 truncate font-semibold text-[#42503d] tabular-meta" title={metric.value}>{metric.value}</p>
+                </div>
+              ))}
+            </div>
+            {citationStyle ? (
+              <div className="flex flex-wrap items-center gap-2">
                 <span className="inline-flex items-center rounded-full bg-[#f2f4ed] px-3 py-1.5 text-[11px] font-medium text-[#55624d]">
                   Gaya: {citationStyle === "human" ? "/human" : citationStyle === "natural" ? "/natural" : "default"}
                 </span>
-              ) : null}
-            </div>
+              </div>
+            ) : null}
           </div>
 
           {isModal ? (
@@ -213,7 +227,7 @@ export function AnalysisResultView({
           ) : null}
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
           <button
             type="button"
             onClick={handleCopy}
@@ -343,7 +357,17 @@ function MarkdownText({ text }: { text: string }) {
     <ReactMarkdown
       remarkPlugins={[remarkGfm]}
       components={{
-        p: ({ children }) => <p className="mb-3 last:mb-0 leading-7 break-words">{children}</p>,
+        p: ({ children }) => {
+          const raw = typeof children === "string" ? children.trim() : "";
+          if (/^[-*]\s+/.test(raw)) {
+            return (
+              <ul className="mb-3 ml-5 list-disc space-y-1.5 marker:text-[#7a8a72] last:mb-0">
+                <li className="leading-7 pl-1 break-words">{raw.replace(/^[-*]\s+/, "")}</li>
+              </ul>
+            );
+          }
+          return <p className="mb-3 last:mb-0 leading-7 break-words">{children}</p>;
+        },
         ul: ({ children }) => <ul className="mb-3 ml-5 list-disc space-y-1.5 marker:text-[#7a8a72] last:mb-0">{children}</ul>,
         ol: ({ children }) => <ol className="mb-3 ml-5 list-decimal space-y-1.5 marker:text-[#7a8a72] last:mb-0">{children}</ol>,
         li: ({ children }) => <li className="leading-7 pl-1 break-words">{children}</li>,
