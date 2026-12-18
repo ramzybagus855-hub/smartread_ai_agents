@@ -1,5 +1,11 @@
-﻿import type { Metadata } from "next";
-import "./globals.css";
+import type { Metadata } from "next";
+import "@/app/globals.css";
+import { Cormorant_Garamond } from "next/font/google";
+
+const vintageFont = Cormorant_Garamond({
+  variable: "--font-vintage",
+  subsets: ["latin"],
+});
 
 export const metadata: Metadata = {
   title: "SmartRead - Asisten Baca Pintar",
@@ -13,8 +19,16 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="id">
-      <body className="antialiased">{children}</body>
+    <html lang="id" className={vintageFont.variable}>
+      <body
+        className="antialiased"
+        style={{
+          paddingLeft: "env(safe-area-inset-left)",
+          paddingRight: "env(safe-area-inset-right)",
+        }}
+      >
+        {children}
+      </body>
     </html>
   );
 }

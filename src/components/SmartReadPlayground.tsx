@@ -291,11 +291,10 @@ export function SmartReadPlayground({ health, checkingHealth }: Props) {
           <div className="rounded-xl border border-[#d8ddd2] bg-[#ffffff] p-4 sm:p-5 lg:p-6">
             <div className="flex items-start justify-between gap-3">
               <div>
-                <p className="text-[11px] font-semibold tracking-wide text-[#6a7463] uppercase sm:text-xs">Langkah 1</p>
-                <h2 className="mt-2 font-display text-xl leading-snug font-semibold text-[#42503d] sm:text-2xl lg:text-[26px]">Dokumen PDF</h2>
+                <h2 className="font-display text-xl leading-snug font-semibold text-[#42503d] sm:text-2xl lg:text-[26px]">Dokumen PDF</h2>
                 <p className="mt-2 max-w-prose text-[14px] leading-[1.65] text-[#5f665a] sm:text-[15px] sm:leading-[1.7]">Unggah satu file PDF untuk dianalisis.</p>
               </div>
-              <span className="shrink-0 rounded-full bg-[#f2f4ed] px-3 py-1.5 text-xs font-medium text-[#5f665a] tabular-meta sm:text-[13px]">Maks. 20 MB</span>
+              <span className="shrink-0 rounded-full bg-[#f2f4ed] px-3 py-1.5 text-xs font-medium text-[#5f665a] tabular-meta sm:text-[13px]">Maks. {MAX_FILE_BYTES / (1024 * 1024)} MB</span>
             </div>
 
             <div
