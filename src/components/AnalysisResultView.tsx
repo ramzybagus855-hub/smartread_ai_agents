@@ -170,44 +170,44 @@ export function AnalysisResultView({
   const citationCount = countCitationMentions(text);
 
   return (
-    <div className={isModal ? "bg-[#f8faf3]" : "rounded-[28px] border border-[#d8ddd2] bg-[#ffffff] overflow-hidden"}>
-      <div className="flex flex-col gap-4 border-b border-[#dbe1d5] px-4 py-5 sm:px-6">
+    <div className={isModal ? "bg-[#f8faf3]" : "rounded-xl border border-[#d8ddd2] bg-[#ffffff] overflow-hidden"}>
+      <div className="flex flex-col gap-4 border-b border-[#dbe1d5] p-4 sm:p-5 lg:p-6">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0 flex-1 space-y-3">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="inline-flex items-center rounded-full bg-[#d8ebd6] px-3 py-1 text-[11px] font-semibold tracking-[0.04em] text-[#1f4a25]">
+              <span className="inline-flex items-center rounded-full bg-[#d8ebd6] px-3 py-1 text-xs font-semibold tracking-wide text-[#1f4a25] sm:text-[13px]">
                 Hasil siap ditinjau
               </span>
-              <span className="text-[12px] text-[#5f665a] tabular-meta">{formatDateTime(timestamp)}</span>
+              <span className="text-[11px] text-[#5f665a] tabular-meta sm:text-xs">{formatDateTime(timestamp)}</span>
             </div>
 
             <div>
-              <p className="text-[11px] font-semibold tracking-[0.16em] text-[#6a7463] uppercase">Hasil Analisis</p>
-              <h2 id="result-doc-title" title={fileName || "Dokumen PDF"} className="mt-2 min-w-0 font-display text-[28px] leading-[1.15] font-semibold tracking-[-0.01em] text-[#42503d] break-words sm:text-[32px]">
+              <p className="text-[11px] font-semibold tracking-wide text-[#6a7463] uppercase sm:text-xs">Hasil Analisis</p>
+              <h2 id="result-doc-title" title={fileName || "Dokumen PDF"} className="mt-2 min-w-0 font-display text-xl leading-snug font-semibold tracking-[-0.01em] text-[#42503d] break-words sm:text-2xl lg:text-[26px]">
                 {fileName || "Dokumen PDF"}
               </h2>
               {prompt ? (
-                <p className="mt-2 max-w-3xl text-[13px] leading-6 text-[#5f665a]">
+                <p className="mt-2 max-w-prose text-[14px] leading-[1.65] text-[#5f665a] sm:text-[15px] sm:leading-[1.7]">
                   <span className="font-medium text-[#444841]">Instruksi:</span> {prompt}
                 </p>
               ) : null}
             </div>
 
-            <div className="grid grid-cols-3 gap-1.5 sm:gap-2">
+            <div className="grid grid-cols-3 gap-2 sm:gap-3">
               {[
                 { label: "Struktur", value: `${sections.length} bagian` },
                 { label: "Sitasi", value: citationCount > 0 ? `${citationCount} rujukan` : "Sesuai dokumen" },
                 { label: "Ukuran PDF", value: formatFileSize(fileSize) },
               ].map((metric) => (
-                <div key={metric.label} className="min-w-0 rounded-xl bg-[#f2f4ed] p-3 text-center text-xs text-[#5f665a] sm:p-gutter-md sm:text-left sm:text-sm">
-                  <p className="text-[10px] font-semibold tracking-[0.12em] text-[#6a7463] uppercase sm:text-[11px]">{metric.label}</p>
+                <div key={metric.label} className="min-w-0 rounded-xl bg-[#f2f4ed] p-2.5 text-center text-xs text-[#5f665a] sm:p-3.5 sm:text-left sm:text-sm">
+                  <p className="text-[11px] font-semibold tracking-wide text-[#6a7463] uppercase sm:text-xs">{metric.label}</p>
                   <p className="mt-1 truncate font-semibold text-[#42503d] tabular-meta" title={metric.value}>{metric.value}</p>
                 </div>
               ))}
             </div>
             {citationStyle ? (
               <div className="flex flex-wrap items-center gap-2">
-                <span className="inline-flex items-center rounded-full bg-[#f2f4ed] px-3 py-1.5 text-[11px] font-medium text-[#55624d]">
+                <span className="inline-flex items-center rounded-full bg-[#f2f4ed] px-3 py-1.5 text-xs font-medium text-[#55624d] sm:text-[13px]">
                   Gaya: {citationStyle === "human" ? "/human" : citationStyle === "natural" ? "/natural" : "default"}
                 </span>
               </div>
@@ -227,12 +227,12 @@ export function AnalysisResultView({
           ) : null}
         </div>
 
-        <div className="flex min-w-0 flex-wrap items-center gap-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-2 p-4 pt-0 sm:p-5 sm:pt-0 lg:p-6 lg:pt-0">
           <button
             type="button"
             onClick={handleCopy}
             disabled={!canCopy}
-            className="focus-ring inline-flex items-center gap-2 rounded-full bg-[#55624d] px-4 py-2.5 text-[12px] font-semibold text-white transition-colors duration-300 hover:bg-[#46523f] disabled:cursor-not-allowed disabled:opacity-50"
+            className="focus-ring inline-flex items-center gap-2 rounded-full bg-[#55624d] px-4 py-2.5 text-xs font-semibold text-white transition-colors duration-300 hover:bg-[#46523f] disabled:cursor-not-allowed disabled:opacity-50 sm:text-[13px]"
           >
             {copied ? <Check className="h-4 w-4" aria-hidden="true" /> : <Copy className="h-4 w-4" aria-hidden="true" />}
             <span>{copied ? "Tersalin" : "Salin Hasil"}</span>
@@ -241,7 +241,7 @@ export function AnalysisResultView({
           <button
             type="button"
             onClick={() => downloadText(`${baseName}.md`, text)}
-            className="focus-ring inline-flex items-center gap-2 rounded-full border border-[#c5c8be] bg-[#ffffff] px-4 py-2.5 text-[12px] font-medium text-[#444841] transition-colors duration-300 hover:bg-[#f2f4ed]"
+            className="focus-ring inline-flex items-center gap-2 rounded-full border border-[#c5c8be] bg-[#ffffff] px-4 py-2.5 text-xs font-medium text-[#444841] transition-colors duration-300 hover:bg-[#f2f4ed] sm:text-[13px]"
           >
             <Download className="h-4 w-4 text-[#55624d]" aria-hidden="true" />
             <span>Unduh .md</span>
@@ -250,7 +250,7 @@ export function AnalysisResultView({
           <button
             type="button"
             onClick={() => downloadText(`${baseName}.txt`, text)}
-            className="focus-ring inline-flex items-center gap-2 rounded-full border border-[#c5c8be] bg-[#ffffff] px-4 py-2.5 text-[12px] font-medium text-[#444841] transition-colors duration-300 hover:bg-[#f2f4ed]"
+            className="focus-ring inline-flex items-center gap-2 rounded-full border border-[#c5c8be] bg-[#ffffff] px-4 py-2.5 text-xs font-medium text-[#444841] transition-colors duration-300 hover:bg-[#f2f4ed] sm:text-[13px]"
           >
             <Download className="h-4 w-4 text-[#55624d]" aria-hidden="true" />
             <span>Unduh .txt</span>
@@ -260,7 +260,7 @@ export function AnalysisResultView({
             <button
               type="button"
               onClick={onExpand}
-              className="focus-ring inline-flex items-center gap-2 rounded-full border border-[#c5c8be] bg-[#f2f4ed] px-4 py-2.5 text-[12px] font-medium text-[#42503d] transition-colors duration-300 hover:bg-[#e8eee2]"
+              className="focus-ring inline-flex items-center gap-2 rounded-full border border-[#c5c8be] bg-[#f2f4ed] px-4 py-2.5 text-xs font-medium text-[#42503d] transition-colors duration-300 hover:bg-[#e8eee2] sm:text-[13px]"
             >
               <Maximize2 className="h-4 w-4 text-[#55624d]" aria-hidden="true" />
               <span>Buka Pratinjau</span>
@@ -270,13 +270,13 @@ export function AnalysisResultView({
       </div>
 
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#e2e7dc] bg-[#fbfcf8] px-4 py-3 sm:px-6">
-        <p className="text-[12px] text-[#5f665a]">Buka bagian yang Anda butuhkan, atau lihat semuanya sekaligus.</p>
+        <p className="text-[11px] text-[#5f665a] sm:text-xs">Buka bagian yang Anda butuhkan, atau lihat semuanya sekaligus.</p>
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             onClick={openAll}
             disabled={allOpen}
-            className="focus-ring rounded-full border border-[#d4dacd] bg-white px-3 py-1.5 text-[11px] font-medium text-[#55624d] transition-colors duration-300 hover:bg-[#f2f4ed] disabled:opacity-45"
+            className="focus-ring rounded-full border border-[#d4dacd] bg-white px-3 py-1.5 text-xs font-medium text-[#55624d] transition-colors duration-300 hover:bg-[#f2f4ed] disabled:opacity-45 sm:text-[13px]"
           >
             Buka Semua
           </button>
@@ -284,7 +284,7 @@ export function AnalysisResultView({
             type="button"
             onClick={closeAll}
             disabled={noneOpen}
-            className="focus-ring rounded-full border border-[#d4dacd] bg-white px-3 py-1.5 text-[11px] font-medium text-[#55624d] transition-colors duration-300 hover:bg-[#f2f4ed] disabled:opacity-45"
+            className="focus-ring rounded-full border border-[#d4dacd] bg-white px-3 py-1.5 text-xs font-medium text-[#55624d] transition-colors duration-300 hover:bg-[#f2f4ed] disabled:opacity-45 sm:text-[13px]"
           >
             Tutup Semua
           </button>
@@ -306,19 +306,19 @@ export function AnalysisResultView({
                 <button
                   type="button"
                   onClick={() => toggle(section.id)}
-                  className="focus-ring flex w-full items-center justify-between gap-3 px-4 py-4 text-left"
+                  className="focus-ring flex w-full items-center justify-between gap-3 p-4 text-left sm:p-5"
                   aria-expanded={isOpen}
                   aria-controls={panelId}
                 >
                   <div className="flex min-w-0 items-center gap-3">
                     <span
-                      className={`inline-flex h-7 min-w-7 items-center justify-center rounded-full px-2 text-[11px] font-semibold tabular-meta ${
+                      className={`inline-flex h-7 min-w-7 items-center justify-center rounded-full px-2 text-[11px] font-semibold tabular-meta sm:text-xs ${
                         isOpen ? "bg-[#d9e7cd] text-[#42503d]" : "bg-[#ecefe8] text-[#5f665a]"
                       }`}
                     >
                       {idx + 1}
                     </span>
-                    <span className="truncate font-display text-[24px] leading-none font-semibold text-[#42503d]">
+                    <span className="min-w-0 truncate font-display text-base leading-snug font-semibold text-[#42503d] sm:text-lg lg:text-[20px]">
                       {section.title}
                     </span>
                   </div>
@@ -336,8 +336,8 @@ export function AnalysisResultView({
 
                 <div className={`grid transition-all duration-300 ease-in-out ${isOpen ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0"}`}>
                   <div className="overflow-hidden">
-                    <div id={panelId} className="border-t border-[#dde3d7] px-4 py-4 sm:px-5">
-                      <div className="max-w-none text-[14px] leading-7 text-[#3f463d] break-words">
+                    <div id={panelId} className="border-t border-[#dde3d7] p-4 sm:p-5">
+                      <div className="max-w-none text-[14px] leading-[1.65] text-[#3f463d] break-words sm:text-[15px] sm:leading-[1.7]">
                         <MarkdownText text={section.content} />
                       </div>
                     </div>
@@ -362,24 +362,24 @@ function MarkdownText({ text }: { text: string }) {
           if (/^[-*]\s+/.test(raw)) {
             return (
               <ul className="mb-3 ml-5 list-disc space-y-1.5 marker:text-[#7a8a72] last:mb-0">
-                <li className="leading-7 pl-1 break-words">{raw.replace(/^[-*]\s+/, "")}</li>
+                <li className="text-[14px] leading-[1.65] pl-1 break-words sm:text-[15px] sm:leading-[1.7]">{raw.replace(/^[-*]\s+/, "")}</li>
               </ul>
             );
           }
-          return <p className="mb-3 last:mb-0 leading-7 break-words">{children}</p>;
+          return <p className="mb-3 max-w-prose text-[14px] leading-[1.65] break-words last:mb-0 sm:text-[15px] sm:leading-[1.7]">{children}</p>;
         },
         ul: ({ children }) => <ul className="mb-3 ml-5 list-disc space-y-1.5 marker:text-[#7a8a72] last:mb-0">{children}</ul>,
         ol: ({ children }) => <ol className="mb-3 ml-5 list-decimal space-y-1.5 marker:text-[#7a8a72] last:mb-0">{children}</ol>,
-        li: ({ children }) => <li className="leading-7 pl-1 break-words">{children}</li>,
+        li: ({ children }) => <li className="text-[14px] leading-[1.65] pl-1 break-words sm:text-[15px] sm:leading-[1.7]">{children}</li>,
         strong: ({ children }) => <strong className="font-semibold text-[#2f3a2c]">{children}</strong>,
         em: ({ children }) => <em className="text-[#4e584b]">{children}</em>,
-        h1: ({ children }) => <h1 className="mb-3 mt-2 font-display text-[30px] font-semibold text-[#42503d] break-words">{children}</h1>,
-        h2: ({ children }) => <h2 className="mb-3 mt-2 font-display text-[26px] font-semibold text-[#42503d] break-words">{children}</h2>,
-        h3: ({ children }) => <h3 className="mb-2 mt-2 font-display text-[22px] font-semibold text-[#42503d] break-words">{children}</h3>,
+        h1: ({ children }) => <h1 className="mb-3 mt-2 font-display text-xl leading-snug font-semibold text-[#42503d] break-words sm:text-2xl lg:text-[26px]">{children}</h1>,
+        h2: ({ children }) => <h2 className="mb-3 mt-2 font-display text-xl leading-snug font-semibold text-[#42503d] break-words sm:text-2xl lg:text-[26px]">{children}</h2>,
+        h3: ({ children }) => <h3 className="mb-2 mt-2 font-display text-lg leading-snug font-semibold text-[#42503d] break-words sm:text-xl">{children}</h3>,
         blockquote: ({ children }) => <blockquote className="my-3 border-l-2 border-[#98a68e] pl-4 text-[#55604f] break-words">{children}</blockquote>,
         code: ({ children }) => <code className="rounded-md bg-[#ecefe8] px-1.5 py-0.5 font-mono text-[0.9em] text-[#42503d] break-words">{children}</code>,
-        pre: ({ children }) => <pre className="my-3 overflow-x-auto rounded-xl border border-[#d8ddd2] bg-[#f2f4ed] p-3 text-[12px] leading-relaxed text-[#2f3a2c]">{children}</pre>,
-        table: ({ children }) => <div className="my-3 overflow-x-auto"><table className="min-w-full border-collapse text-left text-[13px]">{children}</table></div>,
+        pre: ({ children }) => <pre className="my-3 overflow-x-auto rounded-xl border border-[#d8ddd2] bg-[#f2f4ed] p-3 text-[11px] leading-relaxed text-[#2f3a2c] sm:text-[12px]">{children}</pre>,
+        table: ({ children }) => <div className="my-3 overflow-x-auto"><table className="min-w-full border-collapse text-left text-xs sm:text-[13px]">{children}</table></div>,
         th: ({ children }) => <th className="border-b border-[#cfd7c8] px-2 py-2 font-semibold text-[#42503d]">{children}</th>,
         td: ({ children }) => <td className="border-b border-[#e1e6db] px-2 py-2 align-top text-[#444841] break-words">{children}</td>,
         a: ({ href, children }) => <a href={href} className="text-[#55624d] underline decoration-[#98a68e] underline-offset-2 hover:decoration-[#55624d] break-words">{children}</a>,
