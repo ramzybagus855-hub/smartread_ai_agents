@@ -13,7 +13,40 @@ import {
   isPdfFile,
   jsonError,
   normalizeCitationStyle,
+  redactSecrets,
 } from "@/lib/server-smartread";
+
+const MAX_INLINE_BYTES = 3 * 1024 * 1024;
+const MAX_MESSAGE_CHARS = 8000;
+const SAFE_GEMINI_FILE_PATH = /^\/(?:v1beta|v1)\/files\/[A-Za-z0-9._-]+$/;
+
+function normalizePdfMime(raw: unknown): string | null {
+  if (raw === undefined || raw === null || raw === "") return "application/pdf";
+  if (typeof raw !== "string") return null;
+  const value = raw.trim().toLowerCase();
+  if (!value || value === "application/pdf" || value === "application/x-pdf") {
+    return "application/pdf";
+  }
+  return null;
+}
+
+function isSafeGeminiFileUri(raw: string): boolean {
+  try {
+    const url = new URL(raw);
+    return (
+      url.protocol === "https:" &&
+      url.hostname === "generativelanguage.googleapis.com" &&
+      !url.port &&
+      !url.username &&
+      !url.password &&
+      SAFE_GEMINI_FILE_PATH.test(url.pathname) &&
+      !url.searchParams.has("key") &&
+      !url.searchParams.has("api_key")
+    );
+  } catch {
+    return false;
+  }
+}
 
 type AnalyzeBody = {
   message?: string;
@@ -112,6 +145,36 @@ export async function POST(req: NextRequest) {
     }
 
     if (!message) return jsonError("Pertanyaan/instruksi analisis tidak boleh kosong.", 400, { stage: "parse_input" });
+    if (message.length > MAX_MESSAGE_CHARS) {
+      return jsonError(`Instruksi analisis terlalu panjang (maks ${MAX_MESSAGE_CHARS} karakter).`, 400, {
+        stage: "validate_input",
+      });
+    }
+
+    const pdfMime = normalizePdfMime(mimeType);
+    if (!pdfMime) {
+      return jsonError("Hanya dokumen PDF yang didukung.", 400, { stage: "validate_input" });
+    }
+    mimeType = pdfMime;
+
+    if (fileUri) {
+      if (!isSafeGeminiFileUri(fileUri)) {
+        return jsonError("fileUri Gemini tidak valid atau tidak diizinkan.", 400, { stage: "validate_input" });
+      }
+    } else if (fileBase64) {
+      if (!/^[A-Za-z0-9+/=\r\n]+$/.test(fileBase64)) {
+        return jsonError("Data fileBase64 tidak valid.", 400, { stage: "validate_input" });
+      }
+      const approxBytes = Math.floor((fileBase64.length * 3) / 4);
+      if (approxBytes <= 0) {
+        return jsonError("File PDF kosong atau rusak.", 400, { stage: "validate_input" });
+      }
+      if (approxBytes > MAX_INLINE_BYTES) {
+        return jsonError("File terlalu besar untuk inlineData (>3 MB). Gunakan alur upload resumable.", 413, {
+          stage: "validate_input",
+        });
+      }
+    }
 
     let ai;
     try {
@@ -161,8 +224,10 @@ export async function POST(req: NextRequest) {
         { preferredModel: process.env.GEMINI_MODEL }
       );
 
-      const text = (result as { text?: string }).text?.trim() || "";
-      if (!text) {
+      const resultText = result && typeof (result as { text?: unknown }).text === "string"
+        ? (result as { text: string }).text.trim()
+        : "";
+      if (!resultText) {
         return jsonError("AI tidak menghasilkan jawaban. Coba ulangi analisis.", 502, {
           stage: "format_output",
           modelUsed,
@@ -172,9 +237,9 @@ export async function POST(req: NextRequest) {
 
       return Response.json({
         ok: true,
-        text,
-        result: text,
-        formatted_text_with_citations: text,
+        text: resultText,
+        result: resultText,
+        formatted_text_with_citations: resultText,
         citation_style: citationStyle,
         session_id: usedSessionId || null,
         filename: sourceName,
@@ -184,13 +249,26 @@ export async function POST(req: NextRequest) {
     } catch (err) {
       if (err instanceof GeminiFallbackError) {
         const details = (err.errors || []).map((e) => `${e.model}: [${e.status ?? "ERR"}] ${e.message ?? ""}`);
+        console.error("[api/analyze] Gemini fallback failed", {
+          stage: "gemini_call",
+          status: err.status,
+          modelsTried: err.modelsTried,
+        });
         return jsonError(err.message, err.status || 502, { stage: "gemini_call", modelUsed: err.modelUsed, details });
       }
       const messageErr = err instanceof Error ? err.message : "Gagal memproses analisis.";
+      console.error("[api/analyze] unexpected Gemini error", {
+        stage: "gemini_call",
+        message: redactSecrets(messageErr).slice(0, 300),
+      });
       return jsonError(messageErr, 502, { stage: "gemini_call", details: [messageErr] });
     }
   } catch (err) {
     const messageErr = err instanceof Error ? err.message : "Terjadi kesalahan server saat /api/analyze.";
+    console.error("[api/analyze] unhandled error", {
+      stage: "unknown",
+      message: redactSecrets(messageErr).slice(0, 300),
+    });
     return jsonError(messageErr, 500, { stage: "unknown", details: [messageErr] });
   }
 }

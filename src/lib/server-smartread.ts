@@ -35,7 +35,18 @@ export function getGeminiClient() {
 }
 
 export function jsonError(message: string, status = 500, extra?: Record<string, unknown>) {
-  return Response.json({ ok: false, error: message, ...(extra || {}) }, { status });
+  return Response.json({ ok: false, error: redactSecrets(message), ...(extra || {}) }, { status });
+}
+
+/**
+ * Remove credentials from any text that might end up in responses or logs.
+ * API keys must never be exposed to the browser.
+ */
+export function redactSecrets(text: string): string {
+  return String(text || "")
+    .replace(/([?&](?:key|api_key)=)[^&\s"'<>]+/gi, "$1[REDACTED]")
+    .replace(/AIza[0-9A-Za-z\-_]{20,}/g, "[REDACTED]")
+    .replace(/(x-goog-api-key["']?\s*[:=]\s*["']?)[^"'\s,}]+/gi, "$1[REDACTED]");
 }
 
 export function safeJsonParse(text: string): unknown {
@@ -216,10 +227,14 @@ export async function generateWithFallback<T>(
     const timeoutMs = mi === 0 ? TIMEOUT_FIRST_MS : TIMEOUT_NEXT_MS;
 
     for (let attempt = 0; attempt <= 1; attempt++) {
+      let timeoutId: ReturnType<typeof setTimeout> | undefined;
       try {
-        const timeoutPromise = new Promise<never>((_, reject) =>
-          setTimeout(() => reject(new Error(`Request timeout after ${timeoutMs}ms`)), timeoutMs)
-        );
+        const timeoutPromise = new Promise<never>((_, reject) => {
+          timeoutId = setTimeout(
+            () => reject(new Error(`Request timeout after ${timeoutMs}ms`)),
+            timeoutMs
+          );
+        });
         const result = await Promise.race([call(model), timeoutPromise]);
         const details = errors.map((e) => `${e.model}: [${e.status ?? "ERR"}] ${e.message}`);
         return { result, modelUsed: model, errors, details };
@@ -240,13 +255,14 @@ export async function generateWithFallback<T>(
           continue;
         }
         break;
+      } finally {
+        if (timeoutId !== undefined) clearTimeout(timeoutId);
       }
     }
   }
 
   const allBusy =
     errors.length > 0 && errors.every((e) => e.status !== null && (e.status === 429 || e.status === 503));
-  const details = errors.map((e) => `${e.model}: [${e.status ?? "ERR"}] ${e.message}`);
 
   throw new GeminiFallbackError(friendlyModelFailure(errors), {
     status: allBusy ? 503 : 502,

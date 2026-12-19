@@ -2,13 +2,13 @@
 import {
   FAST_GEMINI_HTTP_OPTIONS,
   GeminiFallbackError,
-  buildAnalysisPrompt,
   countPagesFromText,
   generateWithFallback,
   getGeminiClient,
   isPdfFile,
   jsonError,
   makeSessionId,
+  redactSecrets,
   saveSessionDoc,
 } from "@/lib/server-smartread";
 
@@ -120,9 +120,18 @@ export async function POST(req: NextRequest) {
     });
   } catch (err) {
     if (err instanceof GeminiFallbackError) {
+      console.error("[api/ingest] Gemini fallback failed", {
+        stage: "gemini_call",
+        status: err.status,
+        modelsTried: err.modelsTried,
+      });
       return jsonError(err.message, err.status, { modelUsed: err.modelUsed, errors: err.errors });
     }
     const message = err instanceof Error ? err.message : "Terjadi kesalahan saat memproses dokumen.";
+    console.error("[api/ingest] unhandled error", {
+      stage: "unknown",
+      message: redactSecrets(message).slice(0, 300),
+    });
     return jsonError(message, 500);
   }
 }

@@ -36,15 +36,20 @@ export function ResultModal({
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") onClose();
     };
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
     window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      window.removeEventListener("keydown", onKeyDown);
+    };
   }, [open, onClose]);
 
   return (
     <AnimatePresence>
       {open ? (
         <motion.div
-          className="fixed inset-0 z-[70] flex items-end justify-center p-3 sm:items-center sm:p-6"
+          className="fixed inset-0 z-[70] flex items-end justify-center overflow-x-hidden p-2 sm:items-center sm:p-4 lg:p-6"
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
@@ -63,7 +68,7 @@ export function ResultModal({
           />
 
           <motion.div
-            className="relative z-[71] w-full max-w-5xl overflow-hidden rounded-3xl border border-[#d8ddd2] bg-[#f8faf3] shadow-[0_20px_60px_rgba(25,28,24,0.16)]"
+            className="relative z-[71] flex max-h-[90dvh] w-[calc(100vw-1rem)] max-w-4xl flex-col overflow-hidden rounded-2xl border border-[#d8ddd2] bg-[#f8faf3] shadow-[0_20px_60px_rgba(25,28,24,0.16)] sm:max-h-[88dvh] sm:w-[calc(100vw-2rem)]"
             initial={{ opacity: 0, y: 16, scale: 0.98 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 10, scale: 0.98 }}

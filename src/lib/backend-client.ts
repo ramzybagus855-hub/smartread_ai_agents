@@ -1,10 +1,93 @@
 ﻿"use client";
 
 import {
+  isAllowedGeminiUploadUrl,
   planUploadChunks,
   UPLOAD_CHUNK_BYTES,
   UPLOAD_CHUNK_GRANULARITY_BYTES,
 } from "@/lib/upload-chunks";
+
+const HEALTH_TIMEOUT_MS = 12_000;
+const START_UPLOAD_TIMEOUT_MS = 30_000;
+const CHUNK_UPLOAD_TIMEOUT_MS = 90_000;
+const ANALYZE_TIMEOUT_MS = 65_000;
+const STATUS_TIMEOUT_MS = 15_000;
+const ANALYZE_RETRY_DELAY_MS = 1_000;
+
+class RequestTimeoutError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "TimeoutError";
+  }
+}
+
+function isAbortError(err: unknown, signal?: AbortSignal): boolean {
+  return (
+    Boolean(signal?.aborted) ||
+    (err instanceof DOMException && err.name === "AbortError") ||
+    (err instanceof Error && err.name === "AbortError")
+  );
+}
+
+async function fetchWithTimeout(
+  input: RequestInfo | URL,
+  init: RequestInit,
+  timeoutMs: number,
+  options?: { signal?: AbortSignal; timeoutMessage?: string }
+): Promise<Response> {
+  const outerSignal = options?.signal;
+  if (outerSignal?.aborted) throw new DOMException("Aborted", "AbortError");
+
+  const controller = new AbortController();
+  let timedOut = false;
+  const onOuterAbort = () => controller.abort();
+  outerSignal?.addEventListener("abort", onOuterAbort, { once: true });
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, timeoutMs);
+
+  try {
+    return await fetch(input, { ...init, signal: controller.signal });
+  } catch (err) {
+    if (outerSignal?.aborted) throw new DOMException("Aborted", "AbortError");
+    if (timedOut) {
+      throw new RequestTimeoutError(
+        options?.timeoutMessage ||
+          "Permintaan terlalu lama tanpa respons. Periksa koneksi lalu coba lagi."
+      );
+    }
+    throw err;
+  } finally {
+    clearTimeout(timer);
+    outerSignal?.removeEventListener("abort", onOuterAbort);
+  }
+}
+
+function waitWithAbort(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new DOMException("Aborted", "AbortError"));
+      return;
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(new DOMException("Aborted", "AbortError"));
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+function redactSecrets(text: string): string {
+  return String(text || "")
+    .replace(/([?&](?:key|api_key)=)[^&\s"'<>]+/gi, "$1[REDACTED]")
+    .replace(/AIza[0-9A-Za-z\-_]{20,}/g, "[REDACTED]")
+    .replace(/(x-goog-api-key["']?\s*[:=]\s*["']?)[^"'\s,}]+/gi, "$1[REDACTED]");
+}
 
 export type CitationStyle = "default" | "human" | "natural";
 
@@ -100,19 +183,21 @@ async function readJsonSafe(res: Response): Promise<Record<string, unknown>> {
 }
 
 function formatGeminiUploadError(status: number, detail: string): string {
-  const trimmed = detail.trim();
-  if (!trimmed) return `Gemini menolak potongan upload (${status}).`;
-  let message = trimmed;
+  const raw = redactSecrets(detail).trim();
+  if (!raw) return `Gemini menolak potongan upload (${status}).`;
+  let message = "";
   try {
-    const parsed = asRecord(JSON.parse(trimmed));
+    const parsed = asRecord(JSON.parse(raw));
     const errorObj = asRecord(parsed.error);
     if (typeof errorObj.message === "string" && errorObj.message.trim()) {
       message = errorObj.message.trim();
     }
   } catch {
-    // Keep the raw response snippet when the body is not JSON.
+    // Non-JSON body; fall back to the sanitized text snippet below.
   }
-  return `Gemini menolak potongan upload (${status}). ${message.slice(0, 300)}`;
+  if (!message) message = raw.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
+  if (!message) return `Gemini menolak potongan upload (${status}).`;
+  return `Gemini menolak potongan upload (${status}). ${redactSecrets(message).slice(0, 300)}`;
 }
 
 function pickErrorMessage(data: Record<string, unknown>, fallback: string): string {
@@ -133,7 +218,12 @@ export async function checkBackendHealth(baseUrl?: string): Promise<BackendHealt
   void baseUrl;
   const apiBase = "/api";
   try {
-    const res = await fetch("/api/health", { cache: "no-store" });
+    const res = await fetchWithTimeout(
+      "/api/health",
+      { cache: "no-store" },
+      HEALTH_TIMEOUT_MS,
+      { timeoutMessage: "Server kesehatan tidak merespons tepat waktu." }
+    );
     const data = await readJsonSafe(res);
     const ok = res.ok && (data.ok === true || data.status === "healthy" || data.connected === true);
     return {
@@ -150,7 +240,10 @@ export async function checkBackendHealth(baseUrl?: string): Promise<BackendHealt
     return {
       connected: false,
       baseUrl: apiBase,
-      error: err instanceof Error ? err.message : "Tidak dapat terhubung ke server.",
+      error:
+        err instanceof RequestTimeoutError
+          ? err.message
+          : "Tidak dapat terhubung ke server. Periksa koneksi lalu muat ulang halaman.",
     };
   }
 }
@@ -192,35 +285,57 @@ export async function analyzeDocument(params: {
   signal?: AbortSignal;
 }): Promise<AnalyzeResult> {
   const doRequest = async (): Promise<Response> => {
-    return fetch("/api/analyze", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        message: params.message,
-        session_id: params.sessionId,
-        fileUri: params.fileUri,
-        fileBase64: params.fileBase64,
-        mimeType: params.mimeType || "application/pdf",
-        filename: params.filename,
-        citation_style: params.citationStyle,
-      }),
-      signal: params.signal,
-    });
+    return fetchWithTimeout(
+      "/api/analyze",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          message: params.message,
+          session_id: params.sessionId,
+          fileUri: params.fileUri,
+          fileBase64: params.fileBase64,
+          mimeType: params.mimeType || "application/pdf",
+          filename: params.filename,
+          citation_style: params.citationStyle,
+        }),
+      },
+      ANALYZE_TIMEOUT_MS,
+      {
+        signal: params.signal,
+        timeoutMessage:
+          "Analisis memakan waktu terlalu lama tanpa respons. Periksa koneksi lalu coba lagi.",
+      }
+    );
   };
 
-  let res = await doRequest();
-  if (res.status === 504) {
-    await new Promise((r) => setTimeout(r, 1000));
-    if (params.signal?.aborted) {
-      throw new DOMException("Aborted", "AbortError");
-    }
+  let res: Response;
+  try {
     res = await doRequest();
+    if (res.status === 504) {
+      await waitWithAbort(ANALYZE_RETRY_DELAY_MS, params.signal);
+      res = await doRequest();
+    }
+  } catch (err) {
+    if (isAbortError(err, params.signal)) throw new DOMException("Aborted", "AbortError");
+    if (err instanceof RequestTimeoutError) throw new Error(err.message);
+    throw new Error("Gagal menghubungi server analisis. Periksa koneksi lalu coba lagi.");
   }
+
   const data = await readJsonSafe(res);
   if (!res.ok || data.ok === false) {
+    if (res.status === 504) {
+      throw new Error("Server terlalu lama memproses analisis (timeout). Coba lagi atau perkecil dokumen.");
+    }
     throw new Error(pickErrorMessage(data, `Gagal menganalisis dokumen (${res.status}).`));
   }
-  const text = String(data.text || data.formatted_text_with_citations || data.result || "");
+  const text = String(data.text || data.formatted_text_with_citations || data.result || "").trim();
+  if (!text) {
+    if (Object.keys(data).length === 0) {
+      throw new Error("Respons server kosong atau bukan JSON yang valid. Silakan coba lagi.");
+    }
+    throw new Error("Server tidak mengembalikan hasil analisis. Silakan coba lagi.");
+  }
   return {
     text,
     modelUsed: typeof data.modelUsed === "string" ? data.modelUsed : undefined,
@@ -258,28 +373,41 @@ function readBlobBase64(blob: Blob): Promise<string> {
 }
 
 export async function startResumableUpload(params: { file: File; signal?: AbortSignal }): Promise<UploadInfo> {
+  if (!params.file || params.file.size <= 0) {
+    throw new Error("File PDF kosong atau rusak. Silakan pilih file lain.");
+  }
   let res: Response;
   try {
-    res = await fetch("/api/upload", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        action: "start_resumable",
-        filename: params.file.name,
-        mimeType: params.file.type || "application/pdf",
-        size: params.file.size,
-      }),
-      signal: params.signal,
-    });
+    res = await fetchWithTimeout(
+      "/api/upload",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "start_resumable",
+          filename: params.file.name,
+          mimeType: params.file.type || "application/pdf",
+          size: params.file.size,
+        }),
+      },
+      START_UPLOAD_TIMEOUT_MS,
+      {
+        signal: params.signal,
+        timeoutMessage: "Server terlalu lama memulai sesi upload. Periksa koneksi lalu coba lagi.",
+      }
+    );
   } catch (err) {
-    if (params.signal?.aborted || (err instanceof DOMException && err.name === "AbortError")) {
-      throw new DOMException("Aborted", "AbortError");
-    }
+    if (isAbortError(err, params.signal)) throw new DOMException("Aborted", "AbortError");
+    if (err instanceof RequestTimeoutError) throw new Error(err.message);
     throw new Error("Gagal menghubungi server untuk memulai unggahan. Periksa koneksi lalu coba lagi.");
   }
   const data = await readJsonSafe(res);
   if (!res.ok || data.ok === false) {
     throw new Error(pickErrorMessage(data, `Gagal memulai upload (${res.status}).`));
+  }
+  const uploadUrl = typeof data.uploadUrl === "string" ? data.uploadUrl : "";
+  if (!isAllowedGeminiUploadUrl(uploadUrl)) {
+    throw new Error("Server mengembalikan URL upload Gemini yang tidak valid atau tidak aman.");
   }
   const chunkGranularity = Number(data.chunkGranularity);
   return {
@@ -287,7 +415,7 @@ export async function startResumableUpload(params: { file: File; signal?: AbortS
     filename: String(data.filename || params.file.name),
     mimeType: String(data.mimeType || "application/pdf"),
     size: Number(data.size || params.file.size),
-    uploadUrl: String(data.uploadUrl || ""),
+    uploadUrl,
     chunkGranularity:
       Number.isInteger(chunkGranularity) && chunkGranularity > 0 ? chunkGranularity : undefined,
     session_id: typeof data.session_id === "string" ? data.session_id : undefined,
@@ -303,9 +431,13 @@ export async function uploadLargeFileResumable(params: {
   if (start.mode !== "resumable" || !start.uploadUrl) {
     throw new Error("Gagal memulai sesi upload resumable.");
   }
+  if (!isAllowedGeminiUploadUrl(start.uploadUrl)) {
+    throw new Error("URL upload Gemini tidak valid atau tidak aman.");
+  }
 
   // Send file bytes straight from the browser to Gemini in chunks aligned to
   // Gemini's granularity (8 MiB). Only the upload session start goes via our server.
+  // The browser sets Content-Length automatically from each Blob span.
   const totalSize = params.file.size;
   const granularity =
     start.chunkGranularity && start.chunkGranularity > 0
@@ -322,19 +454,25 @@ export async function uploadLargeFileResumable(params: {
 
     let res: Response;
     try {
-      res = await fetch(start.uploadUrl, {
-        method: "POST",
-        headers: {
-          "X-Goog-Upload-Offset": String(span.offset),
-          "X-Goog-Upload-Command": span.isFinal ? "upload, finalize" : "upload",
+      res = await fetchWithTimeout(
+        start.uploadUrl,
+        {
+          method: "POST",
+          headers: {
+            "X-Goog-Upload-Offset": String(span.offset),
+            "X-Goog-Upload-Command": span.isFinal ? "upload, finalize" : "upload",
+          },
+          body: params.file.slice(span.offset, span.end),
         },
-        body: params.file.slice(span.offset, span.end),
-        signal: params.signal,
-      });
+        CHUNK_UPLOAD_TIMEOUT_MS,
+        {
+          signal: params.signal,
+          timeoutMessage: `Unggah bagian ${i + 1}/${chunks.length} terlalu lama. Periksa koneksi lalu coba lagi.`,
+        }
+      );
     } catch (err) {
-      if (params.signal?.aborted || (err instanceof DOMException && err.name === "AbortError")) {
-        throw new DOMException("Aborted", "AbortError");
-      }
+      if (isAbortError(err, params.signal)) throw new DOMException("Aborted", "AbortError");
+      if (err instanceof RequestTimeoutError) throw new Error(err.message);
       throw new Error(
         `Gagal menghubungi Gemini saat mengunggah bagian ${i + 1}/${chunks.length}. Periksa koneksi lalu coba lagi.`
       );
@@ -347,6 +485,13 @@ export async function uploadLargeFileResumable(params: {
 
     if (span.isFinal) {
       const payload = await readJsonSafe(res);
+      const payloadError = asRecord(payload.error);
+      if (typeof payloadError.message === "string" && payloadError.message.trim()) {
+        throw new Error(formatGeminiUploadError(res.status, JSON.stringify(payload)));
+      }
+      if (Object.keys(payload).length === 0) {
+        throw new Error("Respons akhir upload Gemini kosong atau tidak valid. Coba unggah ulang.");
+      }
       const file = asRecord(payload.file);
       finalData = {
         fileUri: typeof file.uri === "string" ? file.uri : "",
@@ -365,24 +510,48 @@ export async function uploadLargeFileResumable(params: {
   const fileUri = String(finalData.fileUri || "");
   const fileName = typeof finalData.fileName === "string" ? finalData.fileName : "";
   const mimeType = typeof finalData.mimeType === "string" && finalData.mimeType ? finalData.mimeType : "application/pdf";
-  const state = typeof finalData.state === "string" && finalData.state ? finalData.state : "ACTIVE";
+  let state = typeof finalData.state === "string" && finalData.state ? finalData.state : "ACTIVE";
   if (!fileUri) throw new Error("Upload selesai tetapi URI file tidak ditemukan.");
 
   // Poll until ACTIVE if needed
-  if (fileName && state && state !== "ACTIVE") {
+  if (fileName && state !== "ACTIVE") {
+    let active = false;
     for (let i = 0; i < 10; i++) {
-      if (params.signal?.aborted) throw new DOMException("Aborted", "AbortError");
-      await new Promise((r) => setTimeout(r, 1000));
-      const statusRes = await fetch("/api/upload", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "status", fileName }),
-      });
+      await waitWithAbort(1000, params.signal);
+      let statusRes: Response;
+      try {
+        statusRes = await fetchWithTimeout(
+          "/api/upload",
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ action: "status", fileName }),
+          },
+          STATUS_TIMEOUT_MS,
+          {
+            signal: params.signal,
+            timeoutMessage: "Server terlalu lama memeriksa status file Gemini.",
+          }
+        );
+      } catch (err) {
+        if (isAbortError(err, params.signal)) throw new DOMException("Aborted", "AbortError");
+        continue;
+      }
       const statusData = await readJsonSafe(statusRes);
-      if (statusRes.ok && statusData.state === "ACTIVE") break;
-      if (statusRes.ok && statusData.state === "FAILED") {
+      const nextState = typeof statusData.state === "string" ? statusData.state : "";
+      if (nextState) state = nextState;
+      if (statusRes.ok && state === "ACTIVE") {
+        active = true;
+        break;
+      }
+      if (statusRes.ok && state === "FAILED") {
         throw new Error("Pemrosesan file di Gemini gagal. Coba unggah ulang PDF.");
       }
+    }
+    if (!active) {
+      throw new Error(
+        `File belum selesai diproses Gemini (status: ${state || "UNKNOWN"}). Tunggu sebentar lalu coba lagi.`
+      );
     }
   }
 
@@ -391,6 +560,9 @@ export async function uploadLargeFileResumable(params: {
 }
 
 export async function uploadSmallFileInline(params: { file: File }): Promise<UploadInfo & { mode: "inline" }> {
+  if (!params.file || params.file.size <= 0) {
+    throw new Error("File PDF kosong atau rusak. Silakan pilih file lain.");
+  }
   // Read as base64 on client to avoid multipart body limits issues on small files
   const base64 = await readBlobBase64(params.file);
   return {

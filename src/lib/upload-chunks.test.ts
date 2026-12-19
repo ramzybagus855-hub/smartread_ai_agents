@@ -75,6 +75,14 @@ describe("planUploadChunks", () => {
     expect(planUploadChunks(-5)).toEqual([]);
     expect(() => planUploadChunks(10, 0)).toThrow("Ukuran potongan tidak valid.");
   });
+
+  it("follows a larger granularity reported by Gemini", () => {
+    const spans = planUploadChunks(20 * MiB, 8 * MiB, 16 * MiB);
+    expect(spans.map((span) => span.length)).toEqual([16 * MiB, 4 * MiB]);
+    expect(spans[0].length % (16 * MiB)).toBe(0);
+    expect(spans[0].isFinal).toBe(false);
+    expect(spans[1].isFinal).toBe(true);
+  });
 });
 
 describe("isAllowedGeminiUploadUrl", () => {
@@ -96,5 +104,7 @@ describe("isAllowedGeminiUploadUrl", () => {
     expect(isAllowedGeminiUploadUrl("https://generativelanguage.googleapis.com:8443/upload/v1beta/files")).toBe(false);
     expect(isAllowedGeminiUploadUrl("https://user:pass@generativelanguage.googleapis.com/upload/v1beta/files")).toBe(false);
     expect(isAllowedGeminiUploadUrl("https://generativelanguage.googleapis.com/v1beta/models")).toBe(false);
+    expect(isAllowedGeminiUploadUrl(`${valid}&key=secret`)).toBe(false);
+    expect(isAllowedGeminiUploadUrl(`${valid}&api_key=secret`)).toBe(false);
   });
 });

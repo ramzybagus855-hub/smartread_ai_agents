@@ -34,6 +34,7 @@ const STYLE_OPTIONS: Array<{ value: CitationStyle; label: string; prefix: string
 const MAX_INLINE_BYTES = 3 * 1024 * 1024;
 const MAX_FILE_BYTES = 20 * 1024 * 1024;
 const MAX_PROMPT_CHARS = 4000;
+const ANALYSIS_TIMEOUT_MS = 150_000;
 const DEFAULT_PROMPT = "Analisis dokumen ini secara menyeluruh. Buat ringkasan eksekutif, poin-poin utama, analisis detail penting, serta sitasi/referensi bagian yang relevan.";
 
 type ActiveResult = {
@@ -94,6 +95,7 @@ export function SmartReadPlayground({ health, checkingHealth }: Props) {
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const abortRef = useRef<AbortController | null>(null);
+  const inFlightRef = useRef(false);
   const resultSectionRef = useRef<HTMLDivElement | null>(null);
   const pendingScrollRef = useRef(false);
 
@@ -116,6 +118,7 @@ export function SmartReadPlayground({ health, checkingHealth }: Props) {
   const canAnalyze = Boolean(selectedFile) && !analyzing && prompt.trim().length > 0 && prompt.trim().length <= MAX_PROMPT_CHARS;
 
   const onPickFile = (file: File | null) => {
+    if (analyzing) return;
     setErrorMsg("");
     setNotice("");
     if (!file) { setSelectedFile(null); return; }
@@ -168,7 +171,7 @@ export function SmartReadPlayground({ health, checkingHealth }: Props) {
   };
 
   const handleAnalyze = async () => {
-    if (!selectedFile || analyzing) return;
+    if (!selectedFile || analyzing || inFlightRef.current) return;
     const trimmedPrompt = prompt.trim() || DEFAULT_PROMPT;
     if (trimmedPrompt.length > MAX_PROMPT_CHARS) {
       setErrorMsg(`Instruksi terlalu panjang (maks ${MAX_PROMPT_CHARS} karakter).`);
@@ -176,6 +179,7 @@ export function SmartReadPlayground({ health, checkingHealth }: Props) {
     }
 
     const styleForSend = detectPrefixStyle(trimmedPrompt) ?? citationStyle;
+    inFlightRef.current = true;
     setAnalyzing(true);
     setErrorMsg("");
     setNotice("");
@@ -184,6 +188,11 @@ export function SmartReadPlayground({ health, checkingHealth }: Props) {
 
     const controller = new AbortController();
     abortRef.current = controller;
+    let timedOut = false;
+    const timeoutId = window.setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, ANALYSIS_TIMEOUT_MS);
 
     try {
       let fileUri: string | undefined;
@@ -252,12 +261,18 @@ export function SmartReadPlayground({ health, checkingHealth }: Props) {
     } catch (err) {
       const isAbort = (err instanceof DOMException && err.name === "AbortError") || controller.signal.aborted;
       if (isAbort) {
-        setNotice("Analisis dibatalkan.");
+        if (timedOut) {
+          setErrorMsg("Analisis memakan waktu terlalu lama (timeout). Periksa koneksi lalu coba lagi.");
+        } else {
+          setNotice("Analisis dibatalkan.");
+        }
       } else {
-        setErrorMsg(err instanceof Error ? err.message : "Gagal menganalisis dokumen. Silakan coba lagi.");
+        setErrorMsg(err instanceof Error && err.message ? err.message : "Gagal menganalisis dokumen. Silakan coba lagi.");
       }
     } finally {
+      window.clearTimeout(timeoutId);
       if (abortRef.current === controller) abortRef.current = null;
+      inFlightRef.current = false;
       setAnalyzing(false);
       setStage("");
       setStageIndex(0);
@@ -291,7 +306,7 @@ export function SmartReadPlayground({ health, checkingHealth }: Props) {
         <div className="lg:col-span-5 flex flex-col gap-4 sm:gap-5">
           <div className="rounded-xl border border-[#d8ddd2] bg-[#ffffff] p-4 sm:p-5 lg:p-6">
             <div className="flex items-start justify-between gap-3">
-              <div>
+              <div className="min-w-0">
                 <h2 className="font-display text-xl leading-snug font-semibold text-[#42503d] sm:text-2xl lg:text-[26px]">Dokumen PDF</h2>
                 <p className="mt-2 max-w-prose text-[14px] leading-[1.65] text-[#5f665a] sm:text-[15px] sm:leading-[1.7]">Unggah satu file PDF untuk dianalisis.</p>
               </div>
@@ -305,7 +320,7 @@ export function SmartReadPlayground({ health, checkingHealth }: Props) {
               onDragLeave={onDragLeaveZone}
               className={`mt-5 rounded-2xl border border-dashed p-4 transition-colors duration-300 ${isDragOver ? "border-[#7a8a72] bg-[#eef3e8]" : "border-[#cfd7c8] bg-[#fbfcf9]"}`}
             >
-              <input ref={fileInputRef} type="file" accept="application/pdf,.pdf" className="hidden" onChange={(e) => onPickFile(e.target.files?.[0] || null)} />
+              <input ref={fileInputRef} type="file" accept="application/pdf,.pdf" className="hidden" disabled={analyzing} onChange={(e) => onPickFile(e.target.files?.[0] || null)} />
               <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
                 <div className="min-w-0">
                   {selectedFile ? (
@@ -325,11 +340,11 @@ export function SmartReadPlayground({ health, checkingHealth }: Props) {
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
                   {selectedFile ? (
-                    <button type="button" onClick={() => onPickFile(null)} className="focus-ring inline-flex h-10 w-10 items-center justify-center rounded-full border border-[#d4dacd] bg-white text-[#6a7463] transition-colors duration-300 hover:bg-[#f2f4ed]" aria-label="Hapus file terpilih" title="Hapus file">
+                    <button type="button" onClick={() => onPickFile(null)} disabled={analyzing} className="focus-ring inline-flex h-10 w-10 items-center justify-center rounded-full border border-[#d4dacd] bg-white text-[#6a7463] transition-colors duration-300 hover:bg-[#f2f4ed] disabled:cursor-not-allowed disabled:opacity-50" aria-label="Hapus file terpilih" title="Hapus file">
                       <X className="h-4 w-4" aria-hidden="true" />
                     </button>
                   ) : null}
-                  <button type="button" onClick={() => fileInputRef.current?.click()} className="focus-ring inline-flex items-center gap-2 rounded-full border border-[#c5c8be] bg-white px-4 py-2.5 text-xs font-medium text-[#42503d] sm:text-[13px] transition-colors duration-300 hover:bg-[#f2f4ed]">
+                  <button type="button" onClick={() => fileInputRef.current?.click()} disabled={analyzing} className="focus-ring inline-flex items-center gap-2 rounded-full border border-[#c5c8be] bg-white px-4 py-2.5 text-xs font-medium text-[#42503d] transition-colors duration-300 hover:bg-[#f2f4ed] disabled:cursor-not-allowed disabled:opacity-50 sm:text-[13px]">
                     <FileUp className="h-4 w-4 text-[#55624d]" aria-hidden="true" />
                     <span>{selectedFile ? "Ganti file" : "Pilih file PDF"}</span>
                   </button>
@@ -340,12 +355,12 @@ export function SmartReadPlayground({ health, checkingHealth }: Props) {
             <div className="mt-4 space-y-2">
               <AnimatePresence mode="wait">
                 {errorMsg ? (
-                  <motion.div key="err" initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 4 }} className="flex items-start gap-2.5 rounded-xl border border-[#efcfcc] bg-[#fbeae8] px-3.5 py-3 text-[11px] leading-[1.6] sm:text-xs text-[#7f2f2c]">
+                  <motion.div key="err" initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 4 }} className="flex min-w-0 items-start gap-2.5 rounded-xl border border-[#efcfcc] bg-[#fbeae8] px-3.5 py-3 text-[11px] leading-[1.6] text-[#7f2f2c] sm:text-xs">
                     <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-                    <span>{errorMsg}</span>
+                    <span className="min-w-0 break-words">{errorMsg}</span>
                   </motion.div>
                 ) : notice ? (
-                  <motion.div key="notice" initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 4 }} className="rounded-xl border border-[#d7e5d3] bg-[#eef5eb] px-3.5 py-3 text-[11px] leading-[1.6] sm:text-xs text-[#35533a]">
+                  <motion.div key="notice" initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 4 }} className="min-w-0 break-words rounded-xl border border-[#d7e5d3] bg-[#eef5eb] px-3.5 py-3 text-[11px] leading-[1.6] text-[#35533a] sm:text-xs">
                     {notice}
                   </motion.div>
                 ) : null}
@@ -376,7 +391,7 @@ export function SmartReadPlayground({ health, checkingHealth }: Props) {
                 {STYLE_OPTIONS.map((opt) => {
                   const active = activeStyle === opt.value;
                   return (
-                    <button key={opt.value} type="button" onClick={() => applyStyle(opt.value)} className={`focus-ring rounded-full px-4 py-2 text-xs font-medium transition-colors duration-300 sm:text-[13px] ${active ? "bg-[#55624d] text-white" : "bg-[#f2f4ed] text-[#5f665a] hover:bg-[#e8eee2] hover:text-[#42503d]"}`} aria-pressed={active}>
+                    <button key={opt.value} type="button" onClick={() => applyStyle(opt.value)} disabled={analyzing} className={`focus-ring rounded-full px-4 py-2 text-xs font-medium transition-colors duration-300 disabled:cursor-not-allowed disabled:opacity-50 sm:text-[13px] ${active ? "bg-[#55624d] text-white" : "bg-[#f2f4ed] text-[#5f665a] hover:bg-[#e8eee2] hover:text-[#42503d]"}`} aria-pressed={active}>
                       {opt.label}
                     </button>
                   );
@@ -421,7 +436,7 @@ export function SmartReadPlayground({ health, checkingHealth }: Props) {
                 {analyzing ? (
                   <button type="button" onClick={handleCancel} className="focus-ring inline-flex items-center justify-center rounded-full border border-[#d7b8b6] bg-[#fbefee] px-5 py-2.5 text-xs font-medium text-[#8a3a37] transition-colors duration-300 hover:bg-[#f7e4e2] sm:px-6 sm:py-3 sm:text-[13px]">Batalkan</button>
                 ) : null}
-                <button type="button" onClick={() => void handleAnalyze()} disabled={!canAnalyze} className="focus-ring inline-flex shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-full bg-[#55624d] px-5 py-2.5 text-sm font-semibold text-white transition-colors duration-300 hover:bg-[#46523f] disabled:cursor-not-allowed disabled:opacity-50 sm:px-6 sm:py-3">
+                <button type="button" onClick={() => void handleAnalyze()} disabled={!canAnalyze} aria-busy={analyzing} className="focus-ring inline-flex shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-full bg-[#55624d] px-5 py-2.5 text-sm font-semibold text-white transition-colors duration-300 hover:bg-[#46523f] disabled:cursor-not-allowed disabled:opacity-50 sm:px-6 sm:py-3">
                   {analyzing ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <ArrowUp className="h-4 w-4" aria-hidden="true" />}
                   <span>{analyzing ? "Memproses..." : "Analisis Dokumen"}</span>
                 </button>

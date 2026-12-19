@@ -8,10 +8,13 @@ import {
   getSessionDoc,
   jsonError,
   normalizeCitationStyle,
+  redactSecrets,
 } from "@/lib/server-smartread";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
+
+const MAX_MESSAGE_CHARS = 8000;
 
 export async function POST(req: NextRequest) {
   let body: Record<string, unknown> | null = null;
@@ -27,6 +30,9 @@ export async function POST(req: NextRequest) {
   const stream = body?.stream !== false;
 
   if (!message) return jsonError("Pertanyaan tidak boleh kosong.", 400);
+  if (message.length > MAX_MESSAGE_CHARS) {
+    return jsonError(`Pertanyaan terlalu panjang (maks ${MAX_MESSAGE_CHARS} karakter).`, 400);
+  }
   if (!sessionId) return jsonError("session_id wajib dikirim. Unggah dokumen terlebih dahulu.", 400);
 
   const doc = getSessionDoc(sessionId);
@@ -60,7 +66,10 @@ export async function POST(req: NextRequest) {
           }),
         { preferredModel: process.env.GEMINI_MODEL }
       );
-      const text = (result.text || "").trim();
+      const text = (result?.text || "").trim();
+      if (!text) {
+        return jsonError("AI tidak menghasilkan jawaban. Coba ulangi pertanyaan.", 502, { modelUsed });
+      }
       return Response.json({
         ok: true,
         text,
@@ -73,9 +82,19 @@ export async function POST(req: NextRequest) {
       });
     } catch (err) {
       if (err instanceof GeminiFallbackError) {
+        console.error("[api/chat] Gemini fallback failed", {
+          stage: "gemini_call",
+          status: err.status,
+          modelsTried: err.modelsTried,
+        });
         return jsonError(err.message, err.status, { modelUsed: err.modelUsed, errors: err.errors });
       }
-      return jsonError(err instanceof Error ? err.message : "Gagal memproses permintaan.", 500);
+      const messageErr = err instanceof Error ? err.message : "Gagal memproses permintaan.";
+      console.error("[api/chat] unexpected error", {
+        stage: "gemini_call",
+        message: redactSecrets(messageErr).slice(0, 300),
+      });
+      return jsonError(messageErr, 500);
     }
   }
 
@@ -110,7 +129,11 @@ export async function POST(req: NextRequest) {
             }),
           { preferredModel: process.env.GEMINI_MODEL }
         );
-        const finalText = (result.text || "").trim();
+        const finalText = (result?.text || "").trim();
+        if (!finalText) {
+          send("error", { error: "AI tidak menghasilkan jawaban. Coba ulangi pertanyaan." });
+          return;
+        }
         send("final", {
           ok: true,
           text: finalText,
@@ -123,12 +146,26 @@ export async function POST(req: NextRequest) {
         });
       } catch (err) {
         if (err instanceof GeminiFallbackError) {
+          console.error("[api/chat] stream Gemini fallback failed", {
+            stage: "gemini_call",
+            status: err.status,
+            modelsTried: err.modelsTried,
+          });
           send("error", { error: err.message, modelUsed: err.modelUsed, errors: err.errors });
         } else {
-          send("error", { error: err instanceof Error ? err.message : "Gagal memproses permintaan." });
+          const messageErr = err instanceof Error ? err.message : "Gagal memproses permintaan.";
+          console.error("[api/chat] stream unexpected error", {
+            stage: "gemini_call",
+            message: redactSecrets(messageErr).slice(0, 300),
+          });
+          send("error", { error: messageErr });
         }
       } finally {
-        controller.close();
+        try {
+          controller.close();
+        } catch {
+          /* already closed */
+        }
       }
     },
   });

@@ -6,6 +6,17 @@ const UPLOAD_URL =
   "https://generativelanguage.googleapis.com/upload/v1beta/files?upload_id=abc&upload_protocol=resumable";
 const ORIGINAL_KEY = process.env.GEMINI_API_KEY;
 
+function makeRawRequest(body: string, contentType = "application/json") {
+  return new NextRequest("http://localhost:3000/api/upload", {
+    method: "POST",
+    headers: {
+      "Content-Type": contentType,
+      Origin: "http://localhost:3000",
+    },
+    body,
+  });
+}
+
 function makeRequest(payload: Record<string, unknown>, extraHeaders: Record<string, string> = {}) {
   return new NextRequest("http://localhost:3000/api/upload", {
     method: "POST",
@@ -158,6 +169,90 @@ describe("POST /api/upload action=start_resumable", () => {
     );
 
     expect(res.status).toBe(413);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("returns 400 for malformed JSON without calling Gemini", async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+
+    const res = await POST(makeRawRequest("{not-json"));
+
+    expect(res.status).toBe(400);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("rejects non-PDF names, MIME types, and invalid sizes", async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+
+    for (const payload of [
+      { action: "start_resumable", filename: "foto.png", mimeType: "image/png", size: 4 * 1024 * 1024 },
+      { action: "start_resumable", filename: "dokumen.pdf", mimeType: "text/plain", size: 4 * 1024 * 1024 },
+      { action: "start_resumable", filename: "dokumen.pdf", mimeType: "application/pdf", size: 0 },
+      { action: "start_resumable", filename: "dokumen.pdf", mimeType: "application/pdf", size: "besar" },
+    ]) {
+      const res = await POST(makeRequest(payload));
+      expect(res.status).toBe(400);
+    }
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("rejects missing API key before calling Gemini", async () => {
+    delete process.env.GEMINI_API_KEY;
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+
+    const res = await POST(
+      makeRequest({
+        action: "start_resumable",
+        filename: "dokumen.pdf",
+        mimeType: "application/pdf",
+        size: 4 * 1024 * 1024,
+      })
+    );
+    const data = await res.json();
+
+    expect(res.status).toBe(500);
+    expect(data.error).toContain("GEMINI_API_KEY");
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("returns a clean 502 when Gemini rejects session start", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        Response.json(
+          { error: { message: "Invalid API key: AIzaTEST_SECRET_SHOULD_NOT_LEAK_1234567890" } },
+          { status: 400 }
+        )
+      )
+    );
+
+    const res = await POST(
+      makeRequest({
+        action: "start_resumable",
+        filename: "dokumen.pdf",
+        mimeType: "application/pdf",
+        size: 4 * 1024 * 1024,
+      })
+    );
+    const data = await res.json();
+
+    expect(res.status).toBe(502);
+    expect(data.error).toContain("Gagal memulai upload Gemini (400)");
+    expect(JSON.stringify(data)).not.toContain("AIzaTEST_SECRET");
+  });
+});
+
+describe("POST /api/upload action=status validation", () => {
+  it("rejects malformed Gemini file names before calling Gemini", async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+
+    const res = await POST(makeRequest({ action: "status", fileName: "../secret" }));
+
+    expect(res.status).toBe(400);
     expect(fetchMock).not.toHaveBeenCalled();
   });
 });

@@ -57,5 +57,6 @@ export function isAllowedGeminiUploadUrl(raw: string): boolean {
   if (url.hostname !== GEMINI_UPLOAD_HOST) return false;
   if (url.port && url.port !== "443") return false;
   if (url.username || url.password) return false;
+  if (url.searchParams.has("key") || url.searchParams.has("api_key")) return false;
   return url.pathname.startsWith("/upload/");
 }
