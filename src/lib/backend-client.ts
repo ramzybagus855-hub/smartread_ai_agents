@@ -1,6 +1,10 @@
 ﻿"use client";
 
-import { planUploadChunks, UPLOAD_CHUNK_BYTES } from "@/lib/upload-chunks";
+import {
+  planUploadChunks,
+  UPLOAD_CHUNK_BYTES,
+  UPLOAD_CHUNK_GRANULARITY_BYTES,
+} from "@/lib/upload-chunks";
 
 export type CitationStyle = "default" | "human" | "natural";
 
@@ -93,6 +97,22 @@ function asSources(value: unknown): CitationSource[] | undefined {
 
 async function readJsonSafe(res: Response): Promise<Record<string, unknown>> {
   return asRecord(await res.json().catch(() => ({})));
+}
+
+function formatGeminiUploadError(status: number, detail: string): string {
+  const trimmed = detail.trim();
+  if (!trimmed) return `Gemini menolak potongan upload (${status}).`;
+  let message = trimmed;
+  try {
+    const parsed = asRecord(JSON.parse(trimmed));
+    const errorObj = asRecord(parsed.error);
+    if (typeof errorObj.message === "string" && errorObj.message.trim()) {
+      message = errorObj.message.trim();
+    }
+  } catch {
+    // Keep the raw response snippet when the body is not JSON.
+  }
+  return `Gemini menolak potongan upload (${status}). ${message.slice(0, 300)}`;
 }
 
 function pickErrorMessage(data: Record<string, unknown>, fallback: string): string {
@@ -214,7 +234,15 @@ export async function analyzeDocument(params: {
 export type UploadInfo =
   | { mode: "inline"; filename: string; mimeType: string; size: number; fileBase64: string; session_id?: string }
   | { mode: "file_api"; filename: string; mimeType: string; size: number; fileUri: string; fileName?: string; state?: string; session_id?: string }
-  | { mode: "resumable"; filename: string; mimeType: string; size: number; uploadUrl: string; session_id?: string };
+  | {
+      mode: "resumable";
+      filename: string;
+      mimeType: string;
+      size: number;
+      uploadUrl: string;
+      chunkGranularity?: number;
+      session_id?: string;
+    };
 
 function readBlobBase64(blob: Blob): Promise<string> {
   return new Promise<string>((resolve, reject) => {
@@ -253,12 +281,15 @@ export async function startResumableUpload(params: { file: File; signal?: AbortS
   if (!res.ok || data.ok === false) {
     throw new Error(pickErrorMessage(data, `Gagal memulai upload (${res.status}).`));
   }
+  const chunkGranularity = Number(data.chunkGranularity);
   return {
     mode: "resumable",
     filename: String(data.filename || params.file.name),
     mimeType: String(data.mimeType || "application/pdf"),
     size: Number(data.size || params.file.size),
     uploadUrl: String(data.uploadUrl || ""),
+    chunkGranularity:
+      Number.isInteger(chunkGranularity) && chunkGranularity > 0 ? chunkGranularity : undefined,
     session_id: typeof data.session_id === "string" ? data.session_id : undefined,
   };
 }
@@ -273,10 +304,14 @@ export async function uploadLargeFileResumable(params: {
     throw new Error("Gagal memulai sesi upload resumable.");
   }
 
-  // Relay the file in small chunks through /api/upload so each request stays
-  // under Vercel's 4.5 MB body limit and the browser never uploads to Google directly.
+  // Send file bytes straight from the browser to Gemini in chunks aligned to
+  // Gemini's granularity (8 MiB). Only the upload session start goes via our server.
   const totalSize = params.file.size;
-  const chunks = planUploadChunks(totalSize, UPLOAD_CHUNK_BYTES);
+  const granularity =
+    start.chunkGranularity && start.chunkGranularity > 0
+      ? start.chunkGranularity
+      : UPLOAD_CHUNK_GRANULARITY_BYTES;
+  const chunks = planUploadChunks(totalSize, UPLOAD_CHUNK_BYTES, granularity);
   if (!chunks.length) throw new Error("File PDF kosong atau rusak.");
 
   let finalData: Record<string, unknown> = {};
@@ -285,21 +320,15 @@ export async function uploadLargeFileResumable(params: {
     const span = chunks[i];
     if (params.signal?.aborted) throw new DOMException("Aborted", "AbortError");
 
-    const chunkBase64 = await readBlobBase64(params.file.slice(span.offset, span.end));
-    if (params.signal?.aborted) throw new DOMException("Aborted", "AbortError");
-
     let res: Response;
     try {
-      res = await fetch("/api/upload", {
+      res = await fetch(start.uploadUrl, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action: "upload_chunk",
-          uploadUrl: start.uploadUrl,
-          offset: span.offset,
-          totalSize,
-          chunkBase64,
-        }),
+        headers: {
+          "X-Goog-Upload-Offset": String(span.offset),
+          "X-Goog-Upload-Command": span.isFinal ? "upload, finalize" : "upload",
+        },
+        body: params.file.slice(span.offset, span.end),
         signal: params.signal,
       });
     } catch (err) {
@@ -307,21 +336,29 @@ export async function uploadLargeFileResumable(params: {
         throw new DOMException("Aborted", "AbortError");
       }
       throw new Error(
-        `Gagal menghubungi server saat mengunggah bagian ${i + 1}/${chunks.length}. Periksa koneksi lalu coba lagi.`
+        `Gagal menghubungi Gemini saat mengunggah bagian ${i + 1}/${chunks.length}. Periksa koneksi lalu coba lagi.`
       );
     }
 
-    const data = await readJsonSafe(res);
-    if (!res.ok || data.ok === false) {
-      throw new Error(pickErrorMessage(data, `Gagal mengunggah bagian ${i + 1}/${chunks.length} (${res.status}).`));
+    if (!res.ok) {
+      const detail = await res.text().catch(() => "");
+      throw new Error(formatGeminiUploadError(res.status, detail));
     }
 
     if (span.isFinal) {
-      finalData = data;
-    } else if (params.onProgress) {
-      const received = Number(data.received);
-      const loaded = Number.isFinite(received) && received > span.end ? Math.min(received, totalSize) : span.end;
-      params.onProgress(Math.min(99, Math.round((loaded / totalSize) * 100)));
+      const payload = await readJsonSafe(res);
+      const file = asRecord(payload.file);
+      finalData = {
+        fileUri: typeof file.uri === "string" ? file.uri : "",
+        fileName: typeof file.name === "string" ? file.name : "",
+        mimeType: typeof file.mimeType === "string" && file.mimeType ? file.mimeType : "application/pdf",
+        state: typeof file.state === "string" && file.state ? file.state : "ACTIVE",
+      };
+    } else {
+      await res.text().catch(() => "");
+      if (params.onProgress) {
+        params.onProgress(Math.min(99, Math.round((span.end / totalSize) * 100)));
+      }
     }
   }
 

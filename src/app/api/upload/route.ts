@@ -1,6 +1,6 @@
 ﻿import { NextRequest } from "next/server";
 import { getGeminiClient, isPdfFile, jsonError, makeSessionId } from "@/lib/server-smartread";
-import { isAllowedGeminiUploadUrl } from "@/lib/upload-chunks";
+import { UPLOAD_CHUNK_GRANULARITY_BYTES, isAllowedGeminiUploadUrl } from "@/lib/upload-chunks";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -8,7 +8,6 @@ export const maxDuration = 60;
 
 const MAX_INLINE_BYTES = 3 * 1024 * 1024; // <= 3MB use direct multipart->base64 inline
 const MAX_UPLOAD_BYTES = 20 * 1024 * 1024; // max supported
-const MAX_RELAY_CHUNK_BYTES = 3 * 1024 * 1024; // decoded bytes per relayed chunk (base64 JSON stays < 4.5 MB)
 
 function getApiKey(): string {
   const key = process.env.GEMINI_API_KEY;
@@ -16,30 +15,53 @@ function getApiKey(): string {
   return key;
 }
 
+function getUploadOrigin(req: NextRequest): string | null {
+  const forwardedHost = req.headers.get("x-forwarded-host")?.split(",")[0]?.trim();
+  const requestHost = forwardedHost || req.headers.get("host") || req.nextUrl.host;
+  const rawOrigin = req.headers.get("origin");
+
+  if (!rawOrigin) return req.nextUrl.origin;
+
+  try {
+    const origin = new URL(rawOrigin);
+    if (origin.protocol !== "https:" && origin.protocol !== "http:") return null;
+    if (origin.host !== requestHost) return null;
+    return origin.origin;
+  } catch {
+    return null;
+  }
+}
+
+function uploadUrlHasApiKey(raw: string): boolean {
+  try {
+    const url = new URL(raw);
+    return url.searchParams.has("key") || url.searchParams.has("api_key");
+  } catch {
+    return true;
+  }
+}
+
 /**
- * Start a Gemini resumable upload session. Returns an upload URL that is then
- * fed small chunks via action=upload_chunk, so each request stays below
- * Vercel's 4.5 MB body limit and the browser never uploads to Google directly.
+ * Start a Gemini resumable upload session for browser-direct chunk uploads.
+ * The browser Origin is forwarded so Gemini grants CORS for subsequent chunks.
  */
-async function startResumableUpload(params: { filename: string; mimeType: string; size: number }) {
+async function startResumableUpload(params: { filename: string; mimeType: string; size: number; origin: string }) {
   const key = getApiKey();
-  const boundary = "smartread-boundary";
   const metadata = JSON.stringify({ file: { display_name: params.filename } });
 
-  const startRes = await fetch(
-    `https://generativelanguage.googleapis.com/upload/v1beta/files?key=${encodeURIComponent(key)}`,
-    {
-      method: "POST",
-      headers: {
-        "X-Goog-Upload-Protocol": "resumable",
-        "X-Goog-Upload-Command": "start",
-        "X-Goog-Upload-Header-Content-Length": String(params.size),
-        "X-Goog-Upload-Header-Content-Type": params.mimeType,
-        "Content-Type": "application/json",
-      },
-      body: metadata,
-    }
-  );
+  const startRes = await fetch("https://generativelanguage.googleapis.com/upload/v1beta/files", {
+    method: "POST",
+    headers: {
+      "x-goog-api-key": key,
+      "X-Goog-Upload-Protocol": "resumable",
+      "X-Goog-Upload-Command": "start",
+      "X-Goog-Upload-Header-Content-Length": String(params.size),
+      "X-Goog-Upload-Header-Content-Type": params.mimeType,
+      "Content-Type": "application/json",
+      Origin: params.origin,
+    },
+    body: metadata,
+  });
 
   if (!startRes.ok) {
     const txt = await startRes.text().catch(() => "");
@@ -50,7 +72,16 @@ async function startResumableUpload(params: { filename: string; mimeType: string
   if (!uploadUrl) {
     throw new Error("Gemini tidak mengembalikan upload URL.");
   }
-  return { uploadUrl };
+  if (!isAllowedGeminiUploadUrl(uploadUrl) || uploadUrlHasApiKey(uploadUrl)) {
+    throw new Error("Gemini mengembalikan URL upload yang tidak aman.");
+  }
+
+  const granularityHeader = Number(startRes.headers.get("x-goog-upload-chunk-granularity"));
+  const chunkGranularity =
+    Number.isInteger(granularityHeader) && granularityHeader > 0
+      ? granularityHeader
+      : UPLOAD_CHUNK_GRANULARITY_BYTES;
+  return { uploadUrl, chunkGranularity };
 }
 
 async function getFileStatus(fileName: string) {
@@ -85,130 +116,24 @@ export async function POST(req: NextRequest) {
         if (!Number.isFinite(size) || size <= 0) return jsonError("Ukuran file tidak valid.", 400);
         if (size > MAX_UPLOAD_BYTES) return jsonError("Ukuran file melebihi batas 20 MB.", 413);
 
-        const { uploadUrl } = await startResumableUpload({ filename, mimeType: "application/pdf", size });
+        const origin = getUploadOrigin(req);
+        if (!origin) return jsonError("Origin permintaan tidak valid.", 403, { stage: "start_resumable" });
+
+        const { uploadUrl, chunkGranularity } = await startResumableUpload({
+          filename,
+          mimeType: "application/pdf",
+          size,
+          origin,
+        });
         return Response.json({
           ok: true,
           mode: "resumable",
           uploadUrl,
+          chunkGranularity,
           filename,
           mimeType: "application/pdf",
           size,
           session_id: makeSessionId(),
-        });
-      }
-
-      if (action === "upload_chunk") {
-        const uploadUrl = typeof body.uploadUrl === "string" ? body.uploadUrl.trim() : "";
-        if (!isAllowedGeminiUploadUrl(uploadUrl)) {
-          return jsonError("URL upload tidak valid. Mulai ulang proses unggah.", 400, { stage: "upload_chunk" });
-        }
-
-        const offset = Number(body.offset);
-        const totalSize = Number(body.totalSize);
-        const chunkBase64 = typeof body.chunkBase64 === "string" ? body.chunkBase64.trim() : "";
-
-        if (!Number.isInteger(totalSize) || totalSize <= 0) {
-          return jsonError("Ukuran total file tidak valid.", 400, { stage: "upload_chunk" });
-        }
-        if (totalSize > MAX_UPLOAD_BYTES) {
-          return jsonError("Ukuran file melebihi batas 20 MB.", 413, { stage: "upload_chunk" });
-        }
-        if (!Number.isInteger(offset) || offset < 0 || offset >= totalSize) {
-          return jsonError("Posisi potongan file tidak valid.", 400, { stage: "upload_chunk" });
-        }
-        if (!chunkBase64) {
-          return jsonError("Isi potongan file kosong.", 400, { stage: "upload_chunk" });
-        }
-
-        let chunk: Buffer;
-        try {
-          chunk = Buffer.from(chunkBase64, "base64");
-        } catch {
-          return jsonError("Isi potongan file tidak valid.", 400, { stage: "upload_chunk" });
-        }
-        if (chunk.length <= 0) {
-          return jsonError("Isi potongan file tidak valid.", 400, { stage: "upload_chunk" });
-        }
-        if (chunk.length > MAX_RELAY_CHUNK_BYTES) {
-          return jsonError("Potongan file terlalu besar. Perkecil ukuran potongan.", 413, { stage: "upload_chunk" });
-        }
-        if (offset + chunk.length > totalSize) {
-          return jsonError("Potongan file melebihi ukuran total file.", 400, { stage: "upload_chunk" });
-        }
-
-        const isFinal = offset + chunk.length >= totalSize;
-        const bodyBytes = new Uint8Array(chunk.byteLength);
-        bodyBytes.set(chunk);
-        let geminiRes: Response;
-        try {
-          geminiRes = await fetch(uploadUrl, {
-            method: "POST",
-            headers: {
-              "X-Goog-Upload-Offset": String(offset),
-              "X-Goog-Upload-Command": isFinal ? "upload, finalize" : "upload",
-            },
-            body: bodyBytes,
-          });
-        } catch {
-          return jsonError("Gagal menghubungi Gemini saat meneruskan potongan file. Coba lagi.", 502, {
-            stage: "upload_chunk",
-            offset,
-          });
-        }
-
-        if (!geminiRes.ok) {
-          const detail = await geminiRes.text().catch(() => "");
-          const suffix = detail ? ` ${detail.slice(0, 200)}` : "";
-          return jsonError(`Gemini menolak potongan upload (${geminiRes.status}).${suffix}`, 502, {
-            stage: "upload_chunk",
-            offset,
-            isFinal,
-          });
-        }
-
-        if (!isFinal) {
-          const status = (geminiRes.headers.get("x-goog-upload-status") || "active").toLowerCase();
-          if (status !== "active") {
-            return jsonError(`Status upload Gemini tidak terduga (${status}). Mulai ulang unggahan.`, 502, {
-              stage: "upload_chunk",
-              offset,
-            });
-          }
-          const receivedHeader = Number(geminiRes.headers.get("x-goog-upload-size-received"));
-          const received =
-            Number.isFinite(receivedHeader) && receivedHeader > 0 ? receivedHeader : offset + chunk.length;
-          return Response.json({
-            ok: true,
-            mode: "resumable_chunk",
-            offset,
-            received,
-            nextOffset: received,
-            totalSize,
-            isFinal: false,
-          });
-        }
-
-        const payload = (await geminiRes.json().catch(() => null)) as Record<string, unknown> | null;
-        const fileRaw = payload && typeof payload.file === "object" && payload.file !== null ? payload.file : null;
-        const fileObj = (fileRaw || {}) as Record<string, unknown>;
-        const fileUri = typeof fileObj.uri === "string" ? fileObj.uri : "";
-        const fileName = typeof fileObj.name === "string" ? fileObj.name : "";
-        const mimeType = typeof fileObj.mimeType === "string" ? fileObj.mimeType : "application/pdf";
-        const state = typeof fileObj.state === "string" ? fileObj.state : "ACTIVE";
-        if (!fileUri) {
-          return jsonError("Upload selesai tetapi Gemini tidak mengembalikan URI file.", 502, {
-            stage: "upload_chunk",
-            isFinal: true,
-          });
-        }
-        return Response.json({
-          ok: true,
-          mode: "file_api",
-          fileUri,
-          fileName,
-          mimeType,
-          state,
-          size: totalSize,
         });
       }
 
@@ -320,7 +245,7 @@ export async function GET() {
   return Response.json({
     ok: true,
     service: "upload",
-    message: "Endpoint upload aktif. JSON action=start_resumable + upload_chunk untuk file >3 MB (<=20 MB), atau multipart/form-data.",
+    message: "Endpoint upload aktif. JSON action=start_resumable lalu unggah byte langsung ke URL Gemini untuk file >3 MB (<=20 MB), atau multipart/form-data.",
     limits: { inlineMaxBytes: MAX_INLINE_BYTES, uploadMaxBytes: MAX_UPLOAD_BYTES },
   });
 }

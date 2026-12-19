@@ -1,4 +1,5 @@
-export const UPLOAD_CHUNK_BYTES = 2 * 1024 * 1024;
+export const UPLOAD_CHUNK_GRANULARITY_BYTES = 8 * 1024 * 1024;
+export const UPLOAD_CHUNK_BYTES = UPLOAD_CHUNK_GRANULARITY_BYTES;
 
 export interface UploadChunkSpan {
   offset: number;
@@ -7,21 +8,33 @@ export interface UploadChunkSpan {
   isFinal: boolean;
 }
 
-/**
- * Split a file of `totalBytes` into sequential upload spans. Each span is small
- * enough that its base64 JSON body stays well below Vercel's 4.5 MB request cap.
- */
-export function planUploadChunks(
-  totalBytes: number,
-  chunkBytes: number = UPLOAD_CHUNK_BYTES
-): UploadChunkSpan[] {
-  if (!Number.isFinite(totalBytes) || totalBytes <= 0) return [];
+export function alignUploadChunkBytes(chunkBytes: number, granularityBytes: number): number {
   if (!Number.isFinite(chunkBytes) || chunkBytes <= 0) {
     throw new Error("Ukuran potongan tidak valid.");
   }
+  if (!Number.isFinite(granularityBytes) || granularityBytes < 1) {
+    throw new Error("Granularitas potongan tidak valid.");
+  }
+  const granularity = Math.floor(granularityBytes);
+  const aligned = Math.floor(chunkBytes / granularity) * granularity;
+  return aligned > 0 ? aligned : granularity;
+}
+
+/**
+ * Split a file into sequential upload spans whose non-final chunks are multiples
+ * of Gemini's upload chunk granularity. The browser sends these spans directly
+ * to Gemini, bypassing the platform request body limit.
+ */
+export function planUploadChunks(
+  totalBytes: number,
+  chunkBytes: number = UPLOAD_CHUNK_BYTES,
+  granularityBytes: number = UPLOAD_CHUNK_GRANULARITY_BYTES
+): UploadChunkSpan[] {
+  if (!Number.isFinite(totalBytes) || totalBytes <= 0) return [];
+  const alignedChunkBytes = alignUploadChunkBytes(chunkBytes, granularityBytes);
   const spans: UploadChunkSpan[] = [];
-  for (let offset = 0; offset < totalBytes; offset += chunkBytes) {
-    const end = Math.min(offset + chunkBytes, totalBytes);
+  for (let offset = 0; offset < totalBytes; offset += alignedChunkBytes) {
+    const end = Math.min(offset + alignedChunkBytes, totalBytes);
     spans.push({ offset, length: end - offset, end, isFinal: end >= totalBytes });
   }
   return spans;
@@ -30,8 +43,7 @@ export function planUploadChunks(
 const GEMINI_UPLOAD_HOST = "generativelanguage.googleapis.com";
 
 /**
- * Only forward chunk relay requests to Gemini's resumable upload endpoint to
- * avoid turning /api/upload into an open proxy.
+ * Validate Gemini upload session URLs before handing them to the browser.
  */
 export function isAllowedGeminiUploadUrl(raw: string): boolean {
   if (typeof raw !== "string" || !raw.trim()) return false;

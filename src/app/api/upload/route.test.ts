@@ -1,63 +1,44 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 import { POST } from "./route";
 
 const UPLOAD_URL =
   "https://generativelanguage.googleapis.com/upload/v1beta/files?upload_id=abc&upload_protocol=resumable";
+const ORIGINAL_KEY = process.env.GEMINI_API_KEY;
 
-function makeRequest(payload: Record<string, unknown>) {
+function makeRequest(payload: Record<string, unknown>, extraHeaders: Record<string, string> = {}) {
   return new NextRequest("http://localhost:3000/api/upload", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: {
+      "Content-Type": "application/json",
+      Origin: "http://localhost:3000",
+      ...extraHeaders,
+    },
     body: JSON.stringify(payload),
   });
 }
 
-afterEach(() => {
-  vi.unstubAllGlobals();
+beforeEach(() => {
+  process.env.GEMINI_API_KEY = "test-key";
 });
 
-describe("POST /api/upload action=upload_chunk", () => {
-  it("relays a non-final chunk with offset and upload command", async () => {
-    const chunk = Buffer.from("%PDF-1.7 isi potongan");
+afterEach(() => {
+  vi.unstubAllGlobals();
+  if (ORIGINAL_KEY === undefined) {
+    delete process.env.GEMINI_API_KEY;
+  } else {
+    process.env.GEMINI_API_KEY = ORIGINAL_KEY;
+  }
+});
+
+describe("POST /api/upload action=start_resumable", () => {
+  it("starts a resumable upload with api key header, origin, and granularity", async () => {
     const fetchMock = vi.fn(async () =>
       new Response(null, {
         status: 200,
-        headers: { "x-goog-upload-status": "active", "x-goog-upload-size-received": String(chunk.length) },
-      })
-    );
-    vi.stubGlobal("fetch", fetchMock);
-
-    const res = await POST(
-      makeRequest({
-        action: "upload_chunk",
-        uploadUrl: UPLOAD_URL,
-        offset: 0,
-        totalSize: chunk.length * 2,
-        chunkBase64: chunk.toString("base64"),
-      })
-    );
-    const data = await res.json();
-
-    expect(res.status).toBe(200);
-    expect(data).toMatchObject({ ok: true, received: chunk.length, nextOffset: chunk.length, isFinal: false });
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
-    expect(url).toBe(UPLOAD_URL);
-    expect(init.method).toBe("POST");
-    expect(init.headers).toMatchObject({ "X-Goog-Upload-Offset": "0", "X-Goog-Upload-Command": "upload" });
-    expect(Buffer.from(init.body as Uint8Array).equals(chunk)).toBe(true);
-  });
-
-  it("finalizes on the last chunk and returns the Gemini file info", async () => {
-    const chunk = Buffer.from("%PDF-1.7 bagian akhir");
-    const fetchMock = vi.fn(async () =>
-      Response.json({
-        file: {
-          uri: "https://generativelanguage.googleapis.com/v1beta/files/abc",
-          name: "files/abc",
-          mimeType: "application/pdf",
-          state: "ACTIVE",
+        headers: {
+          "x-goog-upload-url": UPLOAD_URL,
+          "x-goog-upload-chunk-granularity": "8388608",
         },
       })
     );
@@ -65,11 +46,10 @@ describe("POST /api/upload action=upload_chunk", () => {
 
     const res = await POST(
       makeRequest({
-        action: "upload_chunk",
-        uploadUrl: UPLOAD_URL,
-        offset: chunk.length,
-        totalSize: chunk.length * 2,
-        chunkBase64: chunk.toString("base64"),
+        action: "start_resumable",
+        filename: "dokumen.pdf",
+        mimeType: "application/pdf",
+        size: 10 * 1024 * 1024,
       })
     );
     const data = await res.json();
@@ -77,69 +57,115 @@ describe("POST /api/upload action=upload_chunk", () => {
     expect(res.status).toBe(200);
     expect(data).toMatchObject({
       ok: true,
-      mode: "file_api",
-      fileUri: "https://generativelanguage.googleapis.com/v1beta/files/abc",
-      fileName: "files/abc",
-      state: "ACTIVE",
+      mode: "resumable",
+      uploadUrl: UPLOAD_URL,
+      chunkGranularity: 8388608,
     });
-    const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe("https://generativelanguage.googleapis.com/upload/v1beta/files");
+    expect(url).not.toContain("key=");
+    expect(init.method).toBe("POST");
     expect(init.headers).toMatchObject({
-      "X-Goog-Upload-Offset": String(chunk.length),
-      "X-Goog-Upload-Command": "upload, finalize",
+      "x-goog-api-key": "test-key",
+      Origin: "http://localhost:3000",
+      "X-Goog-Upload-Protocol": "resumable",
+      "X-Goog-Upload-Command": "start",
+      "X-Goog-Upload-Header-Content-Length": String(10 * 1024 * 1024),
+      "X-Goog-Upload-Header-Content-Type": "application/pdf",
     });
+    expect(JSON.parse(String(init.body))).toEqual({ file: { display_name: "dokumen.pdf" } });
   });
 
-  it("rejects non-Gemini upload URLs without calling fetch", async () => {
+  it("falls back to the 8 MiB granularity when Gemini does not send one", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(null, { status: 200, headers: { "x-goog-upload-url": UPLOAD_URL } }))
+    );
+
+    const res = await POST(
+      makeRequest({
+        action: "start_resumable",
+        filename: "dokumen.pdf",
+        mimeType: "application/pdf",
+        size: 4 * 1024 * 1024,
+      })
+    );
+    const data = await res.json();
+
+    expect(res.status).toBe(200);
+    expect(data.chunkGranularity).toBe(8 * 1024 * 1024);
+  });
+
+  it("rejects key-bearing Gemini upload URLs", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        new Response(null, {
+          status: 200,
+          headers: { "x-goog-upload-url": `${UPLOAD_URL}&key=secret` },
+        })
+      )
+    );
+
+    const res = await POST(
+      makeRequest({
+        action: "start_resumable",
+        filename: "dokumen.pdf",
+        mimeType: "application/pdf",
+        size: 4 * 1024 * 1024,
+      })
+    );
+    const data = await res.json();
+
+    expect(res.status).toBe(500);
+    expect(JSON.stringify(data)).not.toContain("secret");
+    expect(JSON.stringify(data)).not.toContain("key=");
+  });
+
+  it("rejects cross-origin start requests without calling Gemini", async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+
+    const res = await POST(
+      makeRequest(
+        {
+          action: "start_resumable",
+          filename: "dokumen.pdf",
+          mimeType: "application/pdf",
+          size: 4 * 1024 * 1024,
+        },
+        { Origin: "https://evil.example" }
+      )
+    );
+
+    expect(res.status).toBe(403);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("rejects oversized files before calling Gemini", async () => {
     const fetchMock = vi.fn();
     vi.stubGlobal("fetch", fetchMock);
 
     const res = await POST(
       makeRequest({
-        action: "upload_chunk",
-        uploadUrl: "https://evil.example.com/upload/files",
-        offset: 0,
-        totalSize: 10,
-        chunkBase64: Buffer.from("x").toString("base64"),
+        action: "start_resumable",
+        filename: "dokumen.pdf",
+        mimeType: "application/pdf",
+        size: 21 * 1024 * 1024,
       })
     );
 
-    expect(res.status).toBe(400);
+    expect(res.status).toBe(413);
     expect(fetchMock).not.toHaveBeenCalled();
   });
+});
 
-  it("rejects chunks that exceed the total size or the 20 MB cap", async () => {
+describe("POST /api/upload legacy action=upload_chunk", () => {
+  it("is no longer relayed to Gemini", async () => {
     const fetchMock = vi.fn();
     vi.stubGlobal("fetch", fetchMock);
-
-    const overshoot = await POST(
-      makeRequest({
-        action: "upload_chunk",
-        uploadUrl: UPLOAD_URL,
-        offset: 8,
-        totalSize: 10,
-        chunkBase64: Buffer.from("12345").toString("base64"),
-      })
-    );
-    expect(overshoot.status).toBe(400);
-
-    const tooBig = await POST(
-      makeRequest({
-        action: "upload_chunk",
-        uploadUrl: UPLOAD_URL,
-        offset: 0,
-        totalSize: 21 * 1024 * 1024,
-        chunkBase64: Buffer.from("x").toString("base64"),
-      })
-    );
-    expect(tooBig.status).toBe(413);
-    expect(fetchMock).not.toHaveBeenCalled();
-  });
-
-  it("surfaces Gemini rejection as a 502 with the chunk offset", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () => new Response("invalid upload id", { status: 400 }))
-    );
 
     const res = await POST(
       makeRequest({
@@ -151,8 +177,7 @@ describe("POST /api/upload action=upload_chunk", () => {
       })
     );
 
-    expect(res.status).toBe(502);
-    const data = await res.json();
-    expect(String(data.error || data.message || "")).toContain("400");
+    expect(res.status).toBe(400);
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });
