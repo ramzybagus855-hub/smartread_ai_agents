@@ -199,6 +199,7 @@ export function SmartReadPlayground({ health, checkingHealth }: Props) {
         const uploaded = await uploadLargeFileResumable({
           file: selectedFile,
           signal: controller.signal,
+          onProgress: (pct) => setStage(`1/3 Mengunggah dokumen secara bertahap... ${pct}%`),
         });
         fileUri = uploaded.fileUri;
       }
